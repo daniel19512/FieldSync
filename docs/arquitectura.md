@@ -1,19 +1,19 @@
 # Arquitectura de FieldSync
 
-La aplicación de escritorio usará SQLite como base de trabajo local para inspecciones de equipos industriales. PostgreSQL concentrará los cambios intercambiados entre clientes. La disponibilidad se evaluará mediante una consulta a PostgreSQL. La fase 3 implementa la persistencia del [modelo relacional aprobado](modelo_relacional.md). La fase 5 implementa el trabajador, el intercambio central y la gestión de conflictos del [protocolo de sincronización](sincronizacion.md).
+La aplicación de escritorio usa SQLite como base de trabajo local para inspecciones de equipos industriales. PostgreSQL concentra los cambios intercambiados entre clientes. La disponibilidad se evalúa mediante una consulta a PostgreSQL. La fase 3 implementa la persistencia del [modelo relacional aprobado](modelo_relacional.md). La fase 5 implementa el trabajador, el intercambio central y la gestión de conflictos del [protocolo de sincronización](sincronizacion.md).
 
 ## Componentes y responsabilidades
 
-| Componente | Responsabilidad prevista |
+| Componente | Responsabilidad |
 | --- | --- |
 | Interfaz de escritorio | CustomTkinter presenta los datos locales y recibe las acciones del técnico. Su hilo principal se encarga de actualizar los controles. |
 | Lógica de aplicación | Valida las operaciones de equipos, inspecciones y evidencias y coordina la escritura local con el registro en la cola. |
 | Persistencia local | SQLite guarda los datos de trabajo, los binarios de las fotografías, la cola de operaciones y el historial de sincronización. SQLAlchemy gestiona la conexión y las transacciones locales. |
 | Cola persistente | Conserva las operaciones locales que deben enviarse. Su escritura comparte la transacción del cambio que la originó. |
 | Sincronización | Un hilo de fondo comprueba el acceso al servidor, envía operaciones pendientes, recibe cambios centrales y registra resultados localmente. Usa sus propias sesiones de SQLAlchemy. |
-| Persistencia central | PostgreSQL guarda las versiones centrales, las fotografías y los resultados de las operaciones procesadas. SQLAlchemy se conecta a través de Psycopg. PostgreSQL será el único servicio de Docker Compose. |
+| Persistencia central | PostgreSQL guarda las versiones centrales, las fotografías y los resultados de las operaciones procesadas. SQLAlchemy se conecta a través de Psycopg. PostgreSQL es el único servicio de Docker Compose. |
 
-## Flujo de datos previsto
+## Flujo de datos implementado
 
 ```mermaid
 flowchart LR

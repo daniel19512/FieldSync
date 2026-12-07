@@ -1,12 +1,19 @@
+import os
+import subprocess
 from datetime import date, timedelta
+from hashlib import sha256
 from struct import unpack_from
+from time import monotonic, sleep
 from tkinter import BooleanVar, TclError
 
 import customtkinter as ctk
 import pytest
 from PIL import Image
+from sqlalchemy import select
 
 from fieldsync.gui.componentes import Formulario, fecha_filtro, imagen_reducida, leer_foto
+from fieldsync.gui import Aplicacion
+from fieldsync.modelos import Evidencia, Inspeccion
 from fieldsync.servicios import ErrorNegocio, MAX_BYTES_FOTO
 from fieldsync.sincronizacion import MotorSincronizacion
 
@@ -106,6 +113,8 @@ def test_adjunto_png_rechaza_un_crc_invalido_aunque_pueda_mostrar_los_pixeles(tm
 
     assert imagen_reducida(contenido)[0].size == (32, 32)
     with pytest.raises(ErrorNegocio, match="dañada"):
+        imagen_reducida(bytes(contenido), verificar=True)
+    with pytest.raises(ErrorNegocio, match="dañada"):
         leer_foto(ruta)
 
 
@@ -123,3 +132,95 @@ def test_historial_muestra_el_ciclo_local_sin_conectar_al_servidor(sqlite, tmp_p
         assert ciclo.finalizado_en >= ciclo.iniciado_en
     finally:
         sync.cerrar()
+
+
+def test_una_ventana_con_corte_y_reconexion_automatica(sqlite, postgres, tmp_path, monkeypatch):
+    if os.getenv("FIELDSYNC_TEST_CORTE_REAL") != "1":
+        pytest.skip("Requiere autorización para detener el servicio Compose de FieldSync.")
+    sync = MotorSincronizacion(sqlite, postgres)
+    monkeypatch.setenv("SYNC_INTERVALO", "0.4")
+    try:
+        app = Aplicacion(sqlite, sync)
+    except TclError as error:
+        if "display" in str(error):
+            pytest.skip("La prueba necesita una pantalla Tk accesible.")
+        raise
+
+    def esperar(condicion, segundos=35):
+        fin = monotonic() + segundos
+        while not condicion():
+            assert monotonic() < fin, "Tiempo agotado esperando la transición"
+            app.update()
+            sleep(0.015)
+
+    monkeypatch.setattr(app, "_mostrar_error", lambda error, padre=None: pytest.fail(str(error)))
+
+    def compose(*argumentos):
+        with subprocess.Popen(["docker", "compose", *argumentos, "postgres"]) as proceso:
+            esperar(lambda: proceso.poll() is not None, 90)
+            assert proceso.returncode == 0
+
+    def inspeccion(observaciones):
+        formulario = app.pagina.formulario()
+        formulario.entradas["observaciones"].insert("1.0", observaciones)
+        formulario.guardar()
+        return next(i.id for i in app.servicios.listar_inspecciones() if i.observaciones == observaciones)
+
+    pulsos = []
+    def pulso():
+        pulsos.append(monotonic())
+        if not app._cerrando:
+            app.after(80, pulso)
+
+    try:
+        app.update()
+        ventana = app.winfo_id()
+        app.servicios.crear_tecnico("Técnica")
+        app.servicios.crear_equipo("GUI-07", "Compresor", "Taller")
+        esperar(lambda: app.indicadores["postgres"].cget("text") == "PostgreSQL disponible" and not sync.pendientes())
+        app.abrir("Inspecciones")
+        conectada = inspeccion("Inspección con servidor")
+        esperar(lambda: app.servicios.consultar_inspeccion(conectada).version == 1)
+        with postgres.connect() as c:
+            assert c.scalar(select(Inspeccion.observaciones).where(Inspeccion.id == conectada)) == "Inspección con servidor"
+        app.after(0, pulso)
+        try:
+            compose("stop")
+            esperar(lambda: app.indicadores["postgres"].cget("text") == "PostgreSQL sin conexión")
+            local = inspeccion("Inspección sin servidor")
+            assert app.servicios.consultar_inspeccion(local).version == 0
+            app.pagina.tabla.lista.selection_set(str(local))
+            app.pagina.fotos()
+            ruta = tmp_path / "bomba.png"
+            Image.new("RGB", (60, 40), "green").save(ruta)
+            huella = sha256(ruta.read_bytes()).hexdigest()
+            monkeypatch.setattr("fieldsync.gui.registros.filedialog.askopenfilename", lambda **_: str(ruta))
+            app.pagina.adjuntar()
+            ruta.unlink()
+            foto, = app.servicios.listar_evidencias(local)
+            assert sha256(app.servicios.recuperar_fotografia(foto.id)).hexdigest() == huella
+            app.abrir("Inspecciones")
+            app.pagina.tabla.lista.selection_set(str(local))
+            form = app.pagina.editar()
+            form.entradas["observaciones"].insert("end", " revisada")
+            form.guardar()
+            app.abrir("Sincronización")
+            assert len(app.pagina.tabla.lista.get_children()) == 3
+            app.abrir("Inspecciones")
+            borrador = app.pagina.formulario()
+            borrador.entradas["observaciones"].insert("1.0", "Borrador abierto")
+        finally:
+            compose("up", "-d", "--wait")
+        esperar(lambda: app.indicadores["postgres"].cget("text") == "PostgreSQL disponible" and not sync.pendientes())
+        assert borrador.entradas["observaciones"].get("1.0", "end-1c") == "Borrador abierto"
+        assert app.winfo_id() == ventana and app.winfo_viewable()
+        with postgres.connect() as c:
+            assert c.scalar(select(Inspeccion.observaciones).where(Inspeccion.id == local)) == "Inspección sin servidor revisada"
+            assert sha256(c.scalar(select(Evidencia.contenido).where(Evidencia.id == foto.id))).hexdigest() == huella
+        pausa = max(b - a for a, b in zip(pulsos, pulsos[1:]))
+        assert pausa < 2, "El bucle de Tk dejó de responder durante la transición"
+        print(f"Ventana {ventana}, 3 pendientes → 0, SHA-256 {huella}, "
+              f"{len(pulsos)} pulsos Tk, pausa máxima {pausa:.3f} s.")
+    finally:
+        app.cerrar()
+        app.mainloop()

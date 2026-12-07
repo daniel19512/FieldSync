@@ -8,7 +8,8 @@ from tkinter import ttk
 import customtkinter as ctk
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from ..servicios import ErrorNegocio, MAX_BYTES_FOTO
+from ..multimedia import MAX_BYTES_FOTO, verificar_fotografia
+from ..servicios import ErrorNegocio
 
 FONDO = "#eef3f8"
 PANEL = "#ffffff"
@@ -31,6 +32,8 @@ ETIQUETAS = {
     "unicidad": "Código o identidad duplicada", "referencia": "Referencia central inválida",
     "restriccion": "Restricción de datos", "integridad": "Error de integridad",
     "datos_invalidos": "Datos inválidos",
+    "recibo_sin_huella": "Recibo anterior sin huella verificable",
+    "recibo_incompatible": "El UUID del recibo corresponde a otro envío",
 }
 
 
@@ -70,8 +73,7 @@ def imagen_reducida(contenido, *, verificar=False):
         raise ErrorNegocio("La fotografía ya no está disponible.")
     try:
         if verificar:
-            with Image.open(BytesIO(contenido), formats=("JPEG", "PNG")) as archivo:
-                archivo.verify()
+            verificar_fotografia(bytes(contenido))
         with Image.open(BytesIO(contenido), formats=("JPEG", "PNG")) as original:
             original.draft("RGB", (1100, 800))
             imagen = ImageOps.exif_transpose(original)
@@ -89,7 +91,10 @@ def leer_foto(ruta):
         raise ErrorNegocio("No se pudo leer el archivo seleccionado.") from None
     if len(contenido) > MAX_BYTES_FOTO:
         raise ErrorNegocio("La fotografía supera el límite de 5 MB.")
-    _, mime = imagen_reducida(contenido, verificar=True)
+    try:
+        mime = verificar_fotografia(contenido)
+    except ValueError as error:
+        raise ErrorNegocio(str(error)) from None
     return Path(ruta).name, mime, contenido
 
 

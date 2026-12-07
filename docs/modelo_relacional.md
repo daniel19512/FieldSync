@@ -182,6 +182,7 @@ El historial permite explicar lo sucedido en una reconexión. Registra conteos y
 | `resultado` | Texto | No | `procesando` | `CHECK` con `procesando`, `aplicada`, `conflicto_version` o `rechazada_integridad`. `procesando` solo existe dentro de una transacción abierta. |
 | `version_resultado` | Entero | Sí | `NULL` | Versión asignada si se aplicó (`>= 1`), versión observada en un conflicto (`>= 1`, o `0` si se constató ausencia), y `NULL` para los otros estados. |
 | `codigo_error` | Texto | Sí | `NULL` | Código de 1–64 caracteres obligatorio para `rechazada_integridad`, por ejemplo `codigo_inventario_duplicado`. Nulo en los otros estados. |
+| `huella_envio` | BYTEA | Sí | — | SHA-256 de 32 bytes del contenido de cada nuevo envío. Los recibos anteriores a la fase 7 conservan `NULL` y sus reintentos requieren revisión. |
 | `procesada_en` | Instante | Sí | `NULL` | Hora central del resultado terminal. Nula solo en `procesando`. |
 
 La PK impide contabilizar dos veces una misma solicitud. El resultado permite reproducir una confirmación o un rechazo aunque el registro de negocio haya cambiado desde entonces. Se conserva el resultado durante la vida del conjunto de datos. El patrón polimórfico también permite registrar altas rechazadas cuya fila nunca existió.
@@ -221,6 +222,7 @@ erDiagram
         text resultado
         int version_resultado
         text codigo_error
+        binary huella_envio
         instant procesada_en
     }
 ```

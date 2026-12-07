@@ -12,11 +12,10 @@ from fieldsync.demostracion import cargar_demostracion
 from fieldsync.modelos import OperacionPendiente, Tecnico
 from fieldsync.persistencia import crear_fabrica_sesiones, crear_motor_sqlite
 from fieldsync.servicios import ErrorNegocio, ServiciosLocales
+from muestras import JPEG, PNG
 
 
 VISITA = datetime(2026, 11, 8, 15, tzinfo=UTC)
-PNG = b"\x89PNG\r\n\x1a\ncontenido de prueba"
-JPEG = b"\xff\xd8\xffcontenido de prueba"
 
 
 @pytest.fixture
@@ -147,6 +146,10 @@ def test_validaciones_de_referencias_unicidad_y_resultados(servicios, sqlite):
     ("image/gif", b"GIF89a", "JPEG y PNG"),
     ("image/png", JPEG, "firma binaria"),
     ("image/png", b"", "5 000 000"),
+    ("image/png", b"\x89PNG\r\n\x1a\n", "dañada"),
+    ("image/jpeg", JPEG[:-10], "dañada"),
+    ("image/png", PNG[:-1], "dañada"),
+    ("image/png", PNG[:-13] + bytes([PNG[-13] ^ 1]) + PNG[-12:], "dañada"),
     ("image/png", PNG.ljust(5_000_001, b"0"), "5 000 000"),
 ])
 def test_fotografias_invalidas_no_escriben_en_la_cola(servicios, sqlite, mime, contenido, mensaje):

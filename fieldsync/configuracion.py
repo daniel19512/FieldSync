@@ -26,7 +26,10 @@ def url_postgres() -> URL:
     if not usuario or not contrasena:
         raise ValueError("Define POSTGRES_USER y POSTGRES_PASSWORD en el entorno o en .env.")
 
-    puerto = int(environ.get("POSTGRES_PORT", "5432"))
+    try:
+        puerto = int(environ.get("POSTGRES_PORT", "5432"))
+    except ValueError:
+        raise ValueError("POSTGRES_PORT debe ser un número entero.") from None
     if not 1 <= puerto <= 65535:
         raise ValueError("POSTGRES_PORT debe estar entre 1 y 65535.")
 

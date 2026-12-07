@@ -2,11 +2,25 @@ import sqlite3
 from os import environ
 from pathlib import Path
 
+import psycopg
 from sqlalchemy import Connection, Engine, URL, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from .configuracion import ruta_sqlite, url_postgres
 from .modelos import Base, TABLAS_CENTRALES, TABLAS_LOCALES
+
+
+class ConexionPostgres(psycopg.Connection):
+    # El proxy puede mantener TCP abierto aunque ya no entregue respuestas.
+    espera_respuesta = 20
+
+    def wait(self, gen, interval=0.1, timeout=None):
+        limite = self.espera_respuesta if timeout is None else min(timeout, self.espera_respuesta)
+        try:
+            return super().wait(gen, interval=interval, timeout=limite)
+        except psycopg.errors._WaitTimeout:
+            self.close()
+            raise psycopg.OperationalError("PostgreSQL no respondió a tiempo.") from None
 
 
 def crear_motor_sqlite(ruta: Path | None = None) -> Engine:
@@ -45,13 +59,18 @@ def crear_motor_postgres(url: URL | None = None) -> Engine:
     url = url_postgres() if url is None else url
     opciones = url.query.get("options", environ.get("PGOPTIONS", ""))
     url = url.update_query_dict({"options": f"{opciones} -c statement_timeout=15000 -c lock_timeout=5000"})
-    return create_engine(
+    motor = create_engine(
         url,
         isolation_level="READ COMMITTED",
         connect_args={"connect_timeout": 4, "keepalives_idle": 5, "keepalives_interval": 2,
                       "keepalives_count": 3, "tcp_user_timeout": 10000},
         pool_pre_ping=True,
     )
+    @event.listens_for(motor, "do_connect")
+    def conectar(_dialecto, _registro, args, kwargs):
+        return ConexionPostgres.connect(*args, **kwargs)
+
+    return motor
 
 
 def crear_fabrica_sesiones(motor: Engine) -> sessionmaker[Session]:
@@ -73,6 +92,8 @@ def inicializar_postgres(motor: Engine) -> None:
         raise ValueError("La inicialización central requiere un motor PostgreSQL.")
     with motor.begin() as conexion:
         Base.metadata.create_all(conexion, tables=TABLAS_CENTRALES)
+        if not any(c["name"] == "huella_envio" for c in inspect(conexion).get_columns("operaciones_aplicadas")):
+            conexion.exec_driver_sql("ALTER TABLE operaciones_aplicadas ADD COLUMN IF NOT EXISTS huella_envio BYTEA")
 
 
 def verificar_conexion(motor: Engine) -> None:

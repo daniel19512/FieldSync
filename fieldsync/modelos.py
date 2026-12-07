@@ -2,10 +2,11 @@ import re
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, Integer, LargeBinary, Text, Uuid, text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, Integer, LargeBinary, Text, Uuid, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 from .tipos import InstanteUTC, ObjetoJSON, ahora_utc
+from .multimedia import verificar_fotografia
 
 
 class Base(DeclarativeBase):
@@ -26,6 +27,12 @@ def version_inicial(contexto) -> int | None:
 
 def fecha_modificacion_inicial(contexto) -> datetime:
     return contexto.get_current_parameters()["creado_en"]
+
+
+def normalizar_codigo_inventario(codigo: str) -> str:
+    if not isinstance(codigo, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,40}", codigo.strip()):
+        raise ValueError("El código de inventario admite letras ASCII, dígitos y guiones.")
+    return codigo.strip().upper()
 
 
 class RegistroSincronizable:
@@ -78,10 +85,7 @@ class Equipo(RegistroSincronizable, Base):
 
     @validates("codigo_inventario")
     def normalizar_codigo(self, _, codigo: str) -> str:
-        codigo = codigo.strip()
-        if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", codigo):
-            raise ValueError("El código de inventario admite letras ASCII, dígitos y guiones.")
-        return codigo.upper()
+        return normalizar_codigo_inventario(codigo)
 
 
 class Inspeccion(RegistroSincronizable, Base):
@@ -138,18 +142,18 @@ class Evidencia(RegistroSincronizable, Base):
     contenido: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     inspeccion: Mapped[Inspeccion] = relationship(back_populates="evidencias")
 
-    @validates("nombre_archivo")
-    def limpiar_nombre_archivo(self, _, nombre: str) -> str:
-        return nombre.replace("\\", "/").rsplit("/", 1)[-1].strip()
-
-    @validates("tipo_mime", "contenido")
-    def validar_firma(self, campo, valor):
+    @validates("nombre_archivo", "inspeccion_id", "tamano_bytes", "tipo_mime", "contenido")
+    def validar_fotografia(self, campo, valor):
+        if inspect(self).has_identity and getattr(self, campo) != valor:
+            raise ValueError("Para sustituir una evidencia se requiere un UUID nuevo.")
+        if campo == "nombre_archivo":
+            return valor.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if campo not in ("tipo_mime", "contenido"):
+            return valor
         tipo_mime = valor if campo == "tipo_mime" else self.tipo_mime
         contenido = valor if campo == "contenido" else self.contenido
-        firmas = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
-        if tipo_mime in firmas and contenido is not None:
-            if not contenido.startswith(firmas[tipo_mime]):
-                raise ValueError("La firma binaria de la fotografía no coincide con su tipo MIME.")
+        if tipo_mime is not None and contenido is not None:
+            verificar_fotografia(contenido, tipo_mime)
         return valor
 
 
@@ -260,6 +264,7 @@ class OperacionAplicada(Base):
     )
 
     operacion_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    huella_envio: Mapped[bytes | None] = mapped_column(LargeBinary)
     entidad: Mapped[str] = mapped_column(Text)
     registro_id: Mapped[UUID] = mapped_column(Uuid)
     resultado: Mapped[str] = mapped_column(Text, server_default="procesando")

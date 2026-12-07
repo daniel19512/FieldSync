@@ -30,7 +30,7 @@ FieldSync cuenta con una interfaz de escritorio para consultar estadísticas loc
 
 ## Preparación en WSL Ubuntu
 
-Ejecuta los comandos desde la raíz del repositorio con Python 3.12 y el entorno `.venv` existente.
+Desde la raíz del repositorio, usa Ubuntu 24.04 en WSL 2 con Python 3.12, los paquetes de Ubuntu `python3.12-venv` y `python3-tk`, y WSLg o una pantalla X11 accesible. Para la base central necesitas Docker Desktop en marcha, integración habilitada para tu distribución de WSL y el comando `docker compose`. Verifica con `docker version` que aparezca el servidor y con `docker compose version` que esté disponible Compose. En una instalación nueva crea el entorno con `python3.12 -m venv .venv`. En una instalación existente utiliza su entorno.
 
 ```bash
 .venv/bin/python -m pip install -r requirements.txt
@@ -56,7 +56,7 @@ La ventana identifica el archivo SQLite activo y muestra la última conectividad
 
 ### Demostración gráfica con dos instancias
 
-Usa el socket Unix ya configurado y crea un esquema de demostración en PostgreSQL. Así la práctica usa dos archivos SQLite nuevos y sus cambios llegan al mismo esquema central aislado. Ejecuta el bloque desde la raíz del proyecto, en la terminal que usarás para iniciar ambas instancias.
+Inicia PostgreSQL con `docker compose up -d --wait postgres` y crea un esquema de demostración aislado. Así la práctica usa dos archivos SQLite nuevos y sus cambios llegan al mismo esquema central aislado. Ejecuta el bloque desde la raíz del proyecto, en la terminal que usarás para iniciar ambas instancias.
 
 ```bash
 directorio_demo=$(mktemp -d /tmp/fieldsync-demo.XXXXXX)
@@ -90,7 +90,7 @@ SQLITE_PATH="$directorio_demo/brigada_b.db" .venv/bin/python -m fieldsync gui &
 2. Ejecuta `docker compose start postgres`. Espera a que el indicador cambie a **PostgreSQL disponible** y la cola de A se vacíe. En B, abre la inspección y su foto. Comprueba los ciclos en **Historial**.
 3. Para demostrar un conflicto, detén el servicio, edita la ubicación del mismo equipo de forma distinta en A y B y cierra B. Arranca el servicio, espera la confirmación de A y vuelve a abrir B con su misma ruta. En **Conflictos**, selecciona la operación y pulsa **Comparar copias**. **Conservar copia local** reenvía la edición de B sobre la versión central revisada. **Adoptar copia central** pide confirmar el descarte de las operaciones pendientes de ese registro. Verifica la convergencia en ambas ventanas y consulta **Historial → Resoluciones**.
 
-Una colisión de código de inventario entre dos UUID distintos queda pendiente de decisión. La publicación TCP de Docker hacia WSL sigue pendiente de verificación. Para volver al esquema habitual desde esta terminal, ejecuta `unset PGOPTIONS FIELDSYNC_ESQUEMA` después de cerrar las instancias de demostración.
+Una colisión de código de inventario entre dos UUID distintos queda pendiente de decisión. Para volver al esquema habitual desde esta terminal, ejecuta `unset PGOPTIONS FIELDSYNC_ESQUEMA` después de cerrar las instancias de demostración.
 
 Las [capturas de la fase 6](capturas/fase6/) muestran el resumen, una búsqueda de inspecciones sin conexión, una foto recuperada desde SQLite y la comparación de un conflicto, con datos sintéticos.
 
@@ -118,27 +118,22 @@ Compose usa la imagen oficial `postgres:17.12` y publica el servicio solo en `12
 
 Ambos comandos de inicialización se pueden repetir. Crean las tablas faltantes y conservan los datos existentes. La inicialización local también incorpora la columna opcional de auditoría de resoluciones en bases de la fase 4.
 
-Si Docker Desktop rechaza incluso un puerto de loopback libre con `/forwards/expose`, puedes verificar PostgreSQL por un socket Unix en WSL. El archivo adicional de Compose desactiva la publicación TCP para esta ejecución y reutiliza el mismo volumen.
+La plantilla usa `127.0.0.1:55432` en WSL. El contenedor escucha en 5432. Si vienes de la configuración antigua por socket, quita `COMPOSE_FILE` de `.env`, fija `POSTGRES_HOST=127.0.0.1` y `POSTGRES_PORT=55432`, y limpia esas tres variables de la terminal con `unset COMPOSE_FILE POSTGRES_HOST POSTGRES_PORT`. Ejecuta el bloque de inicialización anterior. En un esquema anterior a la fase 7, `postgres inicializar` añade la huella a la tabla de recibos existente. Actualiza conjuntamente los clientes que escriben en ese esquema.
+
+#### Alternativa por socket Unix en WSL
+
+Si Docker Desktop rechaza la publicación de loopback, el archivo adicional de Compose permite usar el mismo volumen y un directorio privado persistente del proyecto. Desde la raíz, ejecuta lo siguiente.
 
 ```bash
-directorio_pg=$(mktemp -d /tmp/fieldsync-pg.XXXXXX)
-mkdir -m 777 "$directorio_pg/socket"
-cat > "$directorio_pg/compose.yml" <<EOF
-services:
-  postgres:
-    ports: !reset []
-    volumes:
-      - $directorio_pg/socket:/var/run/postgresql
-EOF
-docker compose -f docker-compose.yml -f "$directorio_pg/compose.yml" up -d --wait postgres
-export POSTGRES_HOST="$directorio_pg/socket" POSTGRES_PORT=5432
+install -d -m 700 .fieldsync
+mkdir -p .fieldsync/socket
+export COMPOSE_FILE=docker-compose.yml:docker-compose.socket.yml
+export POSTGRES_HOST="$PWD/.fieldsync/socket" POSTGRES_PORT=5432
+docker compose up -d --wait postgres
 .venv/bin/python -m fieldsync postgres verificar
-.venv/bin/python -m fieldsync postgres inicializar
 ```
 
-Para reutilizar el socket en otras terminales, puedes guardar la ruta del socket en `POSTGRES_HOST`, el puerto interno 5432 en `POSTGRES_PORT` y la lista `docker-compose.yml:/ruta/al/compose.yml` en `COMPOSE_FILE`, todo en `.env`. Si el directorio temporal se elimina, vuelve a generarlo con el bloque anterior. Para regresar a la publicación TCP, elimina `COMPOSE_FILE` de `.env` y configura `POSTGRES_HOST=127.0.0.1` con un puerto local libre.
-
-Durante la fase 4, PostgreSQL 16 de WSL ocupaba `127.0.0.1:5432`. Se probó `127.0.0.1:55432` libre con el Compose base, pero Docker Desktop devolvió `/forwards/expose returned unexpected status: 500` y SQLAlchemy no pudo conectar por TCP desde WSL. El contenedor de FieldSync se restauró con el socket local y el mismo volumen. El servicio PostgreSQL 16 no se detuvo.
+Para mantener esta alternativa entre terminales, guarda en `.env` los dos archivos de `COMPOSE_FILE`, la **ruta absoluta** del directorio de socket en `POSTGRES_HOST` y el puerto interno 5432. Para volver a TCP aplica el cambio de configuración del párrafo anterior. El volumen conserva los datos en ambos transportes.
 
 ### Pruebas
 
@@ -154,7 +149,7 @@ Las pruebas locales utilizan archivos SQLite temporales. Las de PostgreSQL crean
 
 ## Sincronización entre dispositivos
 
-Cada dispositivo usa su propio archivo `SQLITE_PATH` y ambos usan la misma base central. Inicializa primero las tablas centrales con `.venv/bin/python -m fieldsync postgres inicializar`. El CRUD funciona con el trabajador detenido o sin conexión. Arranca un trabajador por dispositivo para intercambiar los cambios automáticamente.
+Cada dispositivo usa su propio archivo `SQLITE_PATH` y ambos usan la misma base central. Inicializa primero las tablas centrales con `.venv/bin/python -m fieldsync postgres inicializar`. El CRUD funciona con el trabajador detenido o sin conexión. La GUI arranca el trabajador del dispositivo al abrirse. Los comandos siguientes permiten usar o diagnosticar el motor desde la terminal.
 
 ```bash
 export SQLITE_PATH=data/dispositivo_a.db
@@ -179,7 +174,7 @@ Por ejemplo, si dos técnicos cambian la ubicación de una bomba desde la versi�
 
 ### Demostración reproducible y aislada
 
-Con el contenedor FieldSync accesible por el socket configurado, ejecuta desde WSL:
+Con el contenedor FieldSync accesible por el transporte configurado, ejecuta desde WSL:
 
 ```bash
 FIELDSYNC_TEST_POSTGRES=1 FIELDSYNC_TEST_CORTE_REAL=1 .venv/bin/python -m pytest -q -s tests/test_sincronizacion.py::test_demostracion_con_corte_real
@@ -248,7 +243,7 @@ Las vistas habituales ocultan los registros dados de baja. Para auditoría, `inc
 - **Base incrustada y base en servidor.** SQLite se ejecuta dentro del proceso y persiste en un archivo local. PostgreSQL se ejecuta como servicio independiente y recibe conexiones de los clientes. El motor central abre su primera conexión cuando se usa.
 - **SQLAlchemy y Psycopg.** SQLAlchemy define el modelo compartido, emite SQL para cada motor y gestiona sesiones. Psycopg es el controlador que comunica la aplicación con PostgreSQL.
 - **UUID e integridad referencial.** Los clientes pueden generar UUID durante una visita sin conexión. Las claves foráneas impiden almacenar una inspección sin técnico y equipo, o una evidencia sin inspección. Cada conexión SQLite activa las claves foráneas, WAL y una espera de escritura de 5 segundos.
-- **Fotografías.** `LargeBinary` se traduce a BLOB en SQLite y a BYTEA en PostgreSQL. Ambas bases verifican el tamaño de hasta 5 000 000 bytes y la coincidencia con el tamaño declarado. El ORM valida la firma inicial JPEG o PNG para el MIME declarado. El binario se carga al acceder a la foto.
+- **Fotografías.** `LargeBinary` se traduce a BLOB en SQLite y a BYTEA en PostgreSQL. Ambas bases verifican el tamaño de hasta 5 000 000 bytes y la coincidencia con el tamaño declarado. Pillow comprueba la estructura, la decodificación y la concordancia con el MIME antes de aceptar los bytes. El binario se carga al acceder a la foto.
 - **Sesiones y transacciones.** Cada hilo crea sus propias sesiones a partir de la fábrica del motor que necesita. `with sesiones.begin() as sesion:` confirma la unidad de trabajo al salir correctamente y la revierte ante una excepción. Las fechas se convierten a UTC al guardarlas.
 - **CRUD, DML y ACID.** Las altas ejecutan `INSERT`, las ediciones y bajas lógicas ejecutan `UPDATE`, y las consultas usan `SELECT`. Una transacción confirma la escritura de negocio y el `INSERT` en la cola juntos. Las claves foráneas, la unicidad y los controles de contenido mantienen la consistencia. `BEGIN IMMEDIATE` reserva la escritura local antes de leer las referencias y la cola, y SQLite persiste los cambios confirmados al cerrar y reabrir la base.
 - **Consultas y multimedia.** `COUNT`, `SUM` y `GROUP BY` calculan las estadísticas en SQLite. Las consultas de metadatos dejan el BLOB sin cargar. Una sustitución crea una evidencia con UUID nuevo y da de baja la anterior en la misma transacción, con una operación de cola por cada fila modificada.
@@ -256,6 +251,7 @@ Las vistas habituales ocultan los registros dados de baja. Para auditoría, `inc
 
 ## Documentación
 
+- [Auditoría y validación final](docs/validacion_final.md)
 - [Requisitos y alcance](docs/requisitos.md)
 - [Arquitectura](docs/arquitectura.md)
 - [Modelo relacional](docs/modelo_relacional.md)

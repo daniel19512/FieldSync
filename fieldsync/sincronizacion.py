@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from .configuracion import intervalo_sincronizacion
 from .intercambio import EDITABLES, MODELOS, Envio, aplicar_envio, leer_fila
 from .modelos import Equipo, Evidencia, HistorialSincronizacion, Inspeccion, OperacionPendiente, Tecnico
+from .multimedia import verificar_fotografia
 from .persistencia import crear_fabrica_sesiones, crear_motor_postgres, inicializar_sqlite, verificar_conexion
 from .servicios import ErrorNegocio, ServiciosLocales, _uuid
 from .tipos import ahora_utc
@@ -193,6 +194,15 @@ class MotorSincronizacion:
     def _aplicar_descarga(self, modelo, datos, ciclo_id):
         tabla = modelo.__table__
         identificador = datos["id"]
+        if modelo is Evidencia and "contenido" in datos:
+            try:
+                verificar_fotografia(datos["contenido"], datos["tipo_mime"])
+            except ValueError:
+                with self.escrituras.begin() as s:
+                    ciclo = s.get(Historial, ciclo_id)
+                    ciclo.descargas_diferidas += 1
+                    ciclo.ultimo_error = f"Fotografía central inválida. Revisar evidencia {identificador}."
+                return
         with self.escrituras.begin() as s:
             ciclo = s.get(Historial, ciclo_id)
             if s.scalar(operaciones_de(tabla.name, identificador).limit(1)):
@@ -366,6 +376,11 @@ class MotorSincronizacion:
                 raise ErrorNegocio("El UUID está ausente en PostgreSQL. Revisa la integridad o el código de inventario. Se conserva el conflicto.")
             if central["version"] != version_revisada:
                 raise ErrorNegocio("La versión central cambió. Revisa el conflicto nuevamente.")
+            if preferencia == "central" and "contenido" in central:
+                try:
+                    verificar_fotografia(central["contenido"], central["tipo_mime"])
+                except ValueError as error:
+                    raise ErrorNegocio(str(error)) from None
             with self.escrituras.begin() as s:
                 operaciones = list(s.scalars(operaciones_de(entidad, identificador)))
                 if (not operaciones or operaciones[0].operacion_id != detalle["operacion_id"]

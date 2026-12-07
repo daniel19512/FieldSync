@@ -7,12 +7,12 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import joinedload
 
 from .modelos import Equipo, Evidencia, Inspeccion, OperacionPendiente, Tecnico
+from .multimedia import MAX_BYTES_FOTO
 from .persistencia import crear_fabrica_sesiones
 from .tipos import ahora_utc
 
 
 RESULTADOS = ("operativo", "requiere_mantenimiento", "fuera_de_servicio")
-MAX_BYTES_FOTO = 5_000_000
 
 
 class ErrorNegocio(ValueError):
@@ -309,7 +309,7 @@ class ServiciosLocales:
         self._dar_de_baja(Inspeccion, identificador)
 
     @staticmethod
-    def _foto(inspeccion_id, nombre_archivo, tipo_mime, contenido, identificador=None):
+    def _foto(nombre_archivo, tipo_mime, contenido, identificador=None):
         if tipo_mime not in ("image/jpeg", "image/png"):
             raise ErrorNegocio("Solo se admiten fotografías JPEG y PNG.")
         if not isinstance(contenido, bytes) or not 1 <= len(contenido) <= MAX_BYTES_FOTO:
@@ -319,7 +319,7 @@ class ServiciosLocales:
         try:
             evidencia = Evidencia(
                 id=None if identificador is None else _uuid(identificador),
-                inspeccion_id=_uuid(inspeccion_id), nombre_archivo=nombre_archivo,
+                nombre_archivo=nombre_archivo,
                 tipo_mime=tipo_mime, contenido=contenido, tamano_bytes=len(contenido),
             )
         except ValueError as error:
@@ -331,7 +331,8 @@ class ServiciosLocales:
         return self._alta(sesion, evidencia, "inspeccion_id", "nombre_archivo", "tipo_mime", "tamano_bytes")
 
     def adjuntar_evidencia(self, inspeccion_id, nombre_archivo, tipo_mime, contenido, *, identificador=None) -> UUID:
-        evidencia = self._foto(inspeccion_id, nombre_archivo, tipo_mime, contenido, identificador)
+        evidencia = self._foto(nombre_archivo, tipo_mime, contenido, identificador)
+        evidencia.inspeccion_id = _uuid(inspeccion_id)
         with self._sesion(escritura=True) as sesion:
             self._activo(sesion, Inspeccion, evidencia.inspeccion_id)
             return self._alta_evidencia(sesion, evidencia)
@@ -361,10 +362,11 @@ class ServiciosLocales:
         self._dar_de_baja(Evidencia, identificador)
 
     def sustituir_evidencia(self, identificador, nombre_archivo, tipo_mime, contenido) -> UUID:
+        nueva = self._foto(nombre_archivo, tipo_mime, contenido)
         with self._sesion(escritura=True) as sesion:
             anterior = self._activo(sesion, Evidencia, identificador)
             self._activo(sesion, Inspeccion, anterior.inspeccion_id)
-            nueva = self._foto(anterior.inspeccion_id, nombre_archivo, tipo_mime, contenido)
+            nueva.inspeccion_id = anterior.inspeccion_id
             nuevo_id = self._alta_evidencia(sesion, nueva)
             self._editar(sesion, anterior, "baja", eliminado_en=ahora_utc())
             return nuevo_id

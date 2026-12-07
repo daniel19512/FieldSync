@@ -1,4 +1,3 @@
-from base64 import b64decode
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -7,6 +6,7 @@ import psycopg
 import pytest
 from sqlalchemy import URL, inspect, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
+from muestras import PNG
 
 from fieldsync.modelos import (
     Equipo,
@@ -18,6 +18,7 @@ from fieldsync.modelos import (
     Tecnico,
 )
 from fieldsync.persistencia import (
+    ConexionPostgres,
     crear_fabrica_sesiones,
     crear_motor_postgres,
     crear_motor_sqlite,
@@ -29,9 +30,6 @@ from fieldsync.persistencia import (
 
 
 TABLAS_NEGOCIO = {"tecnicos", "equipos", "inspecciones", "evidencias"}
-PNG = b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a81sAAAAASUVORK5CYII="
-)
 
 
 def crear_equipo(version, codigo=None):
@@ -163,12 +161,33 @@ def test_codigo_de_inventario_unico_incluso_tras_baja(motor):
 def test_restricciones_de_evidencias(motor, cambios):
     sesiones = crear_fabrica_sesiones(motor)
     with pytest.raises(IntegrityError), sesiones.begin() as sesion:
-        sesion.add(crear_evidencia(1, **cambios))
+        inspeccion = crear_inspeccion(1)
+        sesion.add(inspeccion)
+        sesion.flush()
+        # Ejecutar el INSERT directamente para poner a prueba los CHECK del motor.
+        datos = dict(inspeccion_id=inspeccion.id, nombre_archivo="tablero.png", tipo_mime="image/png",
+                     contenido=PNG, tamano_bytes=len(PNG), version=1)
+        sesion.execute(Evidencia.__table__.insert().values(**(datos | cambios)))
 
 
 def test_firma_de_evidencia_debe_coincidir_con_mime():
     with pytest.raises(ValueError, match="firma binaria"):
         crear_evidencia(1, tipo_mime="image/jpeg")
+
+
+def test_orm_conserva_binario_y_metadatos_de_la_evidencia(motor):
+    sesiones = crear_fabrica_sesiones(motor)
+    with sesiones.begin() as s:
+        foto = crear_evidencia(1)
+        s.add(foto)
+        s.flush()
+        identificador = foto.id
+    for campo, otro in (("contenido", PNG + bytes(1)), ("nombre_archivo", "otra.png"),
+                        ("inspeccion_id", uuid4()), ("tipo_mime", "image/jpeg"), ("tamano_bytes", 99)):
+        with pytest.raises(ValueError, match="UUID nuevo"), sesiones.begin() as s:
+            setattr(s.get(Evidencia, identificador), campo, otro)
+    with sesiones() as s:
+        assert s.get(Evidencia, identificador).contenido == PNG
 
 
 def test_fecha_sin_zona_horaria_se_rechaza(sqlite):
@@ -268,7 +287,7 @@ def test_sqlite_funciona_con_postgres_inaccesible(monkeypatch, tmp_path):
         intentos.append(True)
         raise psycopg.OperationalError("PostgreSQL inaccesible en la prueba")
 
-    monkeypatch.setattr(psycopg, "connect", sin_conexion)
+    monkeypatch.setattr(ConexionPostgres, "connect", sin_conexion)
     central = crear_motor_postgres(URL.create("postgresql+psycopg", host="127.0.0.1"))
     local = crear_motor_sqlite(tmp_path / "sin_conexion.db")
     try:

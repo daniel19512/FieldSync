@@ -223,6 +223,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # FieldSync: configuración local y credenciales
+.fieldsync/
 .env.*
 !.env.example
 .pgpass

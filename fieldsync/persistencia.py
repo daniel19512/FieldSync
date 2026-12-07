@@ -1,0 +1,71 @@
+import sqlite3
+from pathlib import Path
+
+from sqlalchemy import Engine, URL, create_engine, event, inspect, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from .configuracion import ruta_sqlite, url_postgres
+from .modelos import Base, TABLAS_CENTRALES, TABLAS_LOCALES
+
+
+def crear_motor_sqlite(ruta: Path | None = None) -> Engine:
+    ruta = ruta_sqlite() if ruta is None else ruta
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    motor = create_engine(
+        URL.create("sqlite+pysqlite", database=str(ruta)),
+        connect_args={"autocommit": False},
+    )
+    event.listen(motor, "connect", configurar_conexion_sqlite)
+    return motor
+
+
+def configurar_conexion_sqlite(conexion: sqlite3.Connection, _) -> None:
+    # SQLite solo cambia foreign_keys y journal_mode fuera de una transacción.
+    autocommit = conexion.autocommit
+    conexion.autocommit = True
+    try:
+        cursor = conexion.cursor()
+        try:
+            cursor.execute("PRAGMA busy_timeout = 5000")
+            cursor.execute("PRAGMA foreign_keys = ON")
+            cursor.execute("PRAGMA journal_mode = WAL")
+        finally:
+            cursor.close()
+    finally:
+        conexion.autocommit = autocommit
+
+
+def crear_motor_postgres(url: URL | None = None) -> Engine:
+    return create_engine(
+        url_postgres() if url is None else url,
+        connect_args={"connect_timeout": 4},
+        pool_pre_ping=True,
+    )
+
+
+def crear_fabrica_sesiones(motor: Engine) -> sessionmaker[Session]:
+    return sessionmaker(bind=motor)
+
+
+def inicializar_sqlite(motor: Engine) -> None:
+    if motor.dialect.name != "sqlite":
+        raise ValueError("La inicialización local requiere un motor SQLite.")
+    with motor.begin() as conexion:
+        Base.metadata.create_all(conexion, tables=TABLAS_LOCALES)
+
+
+def inicializar_postgres(motor: Engine) -> None:
+    if motor.dialect.name != "postgresql":
+        raise ValueError("La inicialización central requiere un motor PostgreSQL.")
+    with motor.begin() as conexion:
+        Base.metadata.create_all(conexion, tables=TABLAS_CENTRALES)
+
+
+def verificar_conexion(motor: Engine) -> None:
+    with motor.connect() as conexion:
+        conexion.execute(text("SELECT 1")).scalar_one()
+
+
+def listar_tablas(motor: Engine) -> list[str]:
+    with motor.connect() as conexion:
+        return sorted(inspect(conexion).get_table_names())

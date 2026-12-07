@@ -1,6 +1,6 @@
 # Protocolo de sincronización de FieldSync
 
-Este protocolo es un diseño pendiente de aprobación. Durante una inspección industrial, SQLite es la base de trabajo del técnico y conserva los cambios entre reinicios. PostgreSQL reúne el estado confirmado que intercambian los clientes. La interfaz emplea sus propias sesiones de SQLAlchemy sobre SQLite y un único hilo de fondo por cliente emplea sesiones separadas para gestionar el intercambio directo con PostgreSQL mediante Psycopg.
+Este protocolo está aprobado para una fase posterior. Durante una inspección industrial, SQLite será la base de trabajo del técnico y conservará los cambios entre reinicios. PostgreSQL reunirá el estado confirmado que intercambien los clientes. La interfaz empleará sus propias sesiones de SQLAlchemy sobre SQLite y un único hilo de fondo por cliente empleará sesiones separadas para gestionar el intercambio directo con PostgreSQL mediante Psycopg.
 
 ## Decisiones de diseño
 

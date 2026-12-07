@@ -39,4 +39,4 @@ La temática A exige una solución híbrida que combine una base incrustada con 
 | Complejidad técnica | 25 % | Pruebas de transacciones, reintentos, conflictos por versión y eliminación lógica. |
 | Sustentación y explicación de la arquitectura y flujo de datos | 50 % | Diagrama y recorrido de una operación desde su captura hasta su aplicación en otro cliente, con explicación de los límites transaccionales y del comportamiento ante fallos. |
 
-El [modelo relacional](modelo_relacional.md) y el [protocolo de sincronización](sincronizacion.md) detallan las reglas propuestas y quedan sujetos a aprobación antes de implementarse.
+El [modelo relacional](modelo_relacional.md) y el [protocolo de sincronización](sincronizacion.md) detallan las reglas aprobadas para la implementación por fases.

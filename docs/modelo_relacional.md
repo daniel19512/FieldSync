@@ -1,6 +1,6 @@
 # Modelo relacional de FieldSync
 
-Este diseño está pendiente de aprobación antes de implementarse. FieldSync se orienta a inspecciones técnicas de equipos industriales en lugares sin conectividad continua. En una visita, el técnico debe poder identificar el equipo por su código de inventario, registrar su condición y conservar las fotografías de lo observado. SQLite contiene esos datos en el equipo de campo. PostgreSQL reúne las copias sincronizadas de los distintos clientes.
+El modelo aprobado se implementa en la fase 3 con SQLAlchemy. FieldSync se orienta a inspecciones técnicas de equipos industriales en lugares sin conectividad continua. En una visita, el técnico debe poder identificar el equipo por su código de inventario, registrar su condición y conservar las fotografías de lo observado. SQLite contiene esos datos en el equipo de campo. PostgreSQL reunirá las copias sincronizadas de los distintos clientes.
 
 ## Convenciones y diferencias entre motores
 
@@ -29,7 +29,7 @@ Cada una de las cuatro entidades incorpora los siguientes campos.
 | `modificado_en` | Instante | No | Igual a `creado_en` al crear | Fecha del último cambio visible en la fila. Sirve para consulta y trazabilidad. |
 | `eliminado_en` | Instante | Sí | `NULL` | Una fecha indica baja lógica. Se conserva la fila y su UUID. |
 
-`version` y `modificado_en` pueden describir estados distintos en SQLite mientras existan operaciones pendientes. La versión indica la última confirmación central y los demás campos muestran el estado de trabajo local. Las fechas de los equipos de campo pueden estar desajustadas y se usan para trazabilidad, mientras que la comparación de versiones determina la concurrencia.
+`version` y `modificado_en` pueden describir estados distintos en SQLite mientras existan operaciones pendientes. La versión indica la última confirmación central y los demás campos muestran el estado de trabajo local. Las fechas de los equipos de campo pueden estar desajustadas y se usan para trazabilidad, mientras que la comparación de versiones determina la concurrencia. La capa SQLAlchemy asigna la versión local `0` al insertar. Las escrituras de negocio futuras asignarán `modificado_en` explícitamente para que una confirmación que solo cambie la versión preserve la fecha de edición.
 
 ### `tecnicos`
 

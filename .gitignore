@@ -221,3 +221,38 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# FieldSync: configuración local y credenciales
+.env.*
+!.env.example
+.pgpass
+.pg_service.conf
+.aws/credentials
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# FieldSync: bases SQLite y archivos auxiliares de transacción
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.sqlite-journal
+*.sqlite3-journal
+*.db-wal
+*.sqlite-wal
+*.sqlite3-wal
+*.db-shm
+*.sqlite-shm
+*.sqlite3-shm
+*.db-mj*
+*.sqlite-mj*
+*.sqlite3-mj*
+
+# FieldSync: entornos virtuales y registros de ejecución
+virtualenv/
+.virtualenv/
+logs/
+*.log.*

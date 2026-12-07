@@ -256,3 +256,4 @@ virtualenv/
 .virtualenv/
 logs/
 *.log.*
+*-sync.lock

@@ -1,6 +1,6 @@
 # Protocolo de sincronización de FieldSync
 
-La fase 4 implementa el registro transaccional de cambios en SQLite. La aplicación central de las operaciones, la descarga y la resolución de conflictos quedan para la fase de sincronización. La interfaz empleará sus propias sesiones de SQLAlchemy sobre SQLite y un único hilo de fondo por cliente empleará sesiones separadas para gestionar el intercambio directo con PostgreSQL mediante Psycopg.
+La fase 5 implementa el intercambio en un hilo de fondo o mediante un ciclo manual. Cada cliente mantiene una SQLite independiente y se conecta a PostgreSQL con SQLAlchemy y Psycopg. La disponibilidad se comprueba con una consulta al servidor.
 
 ## Decisiones de diseño
 
@@ -44,9 +44,9 @@ Al reiniciar, las filas `en_envio` vuelven a `pendiente` con el mismo UUID, base
 
 El alta comienza con base `0`. Para un registro central ya conocido, la primera operación pendiente toma como base la última versión central guardada en SQLite. Si el técnico vuelve a editar el mismo registro antes de la confirmación, cada edición conserva su propio UUID, orden e instantánea de campos, y espera con base nula. Al confirmar la primera operación, una transacción en SQLite actualiza solo el campo `version` del registro, retira la operación de la cola, asigna la versión confirmada como base a la siguiente y actualiza el historial. Los campos visibles más recientes se conservan.
 
-El hilo mantiene breves las transacciones de escritura locales y cierra la sesión que usó para preparar la solicitud antes de comunicarse con el servidor. Si el técnico edita mientras un envío está en curso, esa escritura agrega una operación sucesora y deja intacto el envío anterior. Las decisiones sobre la cola y la aplicación de descargas se vuelven a comprobar dentro de la transacción de escritura de SQLite. Se prevé usar `BEGIN IMMEDIATE` para estas unidades de trabajo cuando sea necesario reservar la escritura antes de leer. Ante contención, se puede reintentar la transacción completa con espera acotada. [Transacciones de SQLite](https://www.sqlite.org/lang_transaction.html)
+El hilo mantiene breves las transacciones de escritura locales y cierra la sesión que usó para preparar la solicitud antes de comunicarse con el servidor. Si el técnico edita mientras un envío está en curso, esa escritura agrega una operación sucesora y deja intacto el envío anterior. Las decisiones sobre la cola y la aplicación de descargas se vuelven a comprobar dentro de la transacción de escritura de SQLite. Las transacciones locales que escriben usan `BEGIN IMMEDIATE` para reservar la escritura antes de leer. Ante contención, se puede reintentar la transacción completa con espera acotada. [Transacciones de SQLite](https://www.sqlite.org/lang_transaction.html)
 
-Si un formulario queda abierto durante una descarga, puede guardar una versión de pantalla antigua. Antes de guardar se compara la versión local y el orden de la última operación pendiente con los que leyó el formulario. Si alguno cambió, la interfaz conserva los valores introducidos y pide revisar los datos actuales antes de confirmar la escritura.
+Un consumidor de `ServiciosLocales` puede usar `leer_para_edicion` para leer en una misma transacción el registro y el par formado por la versión central conocida y el último orden pendiente. Al pasar ese par como `revision_esperada` a la actualización, el servicio detecta si cambiaron los datos desde que se abrió el formulario.
 
 ## Aplicación central e idempotencia
 
@@ -90,7 +90,7 @@ En el alta local se leen y validan el PNG o JPEG y su tamaño de hasta 5 000 000
 
 El hilo prepara en memoria una fotografía a la vez y cierra la transacción local antes de comunicarse con PostgreSQL. La transacción central verifica primero el UUID de la operación. Si la operación es nueva, envía los bytes como parámetro binario mediante Psycopg. PostgreSQL valida el tamaño y confirma conjuntamente los bytes, los metadatos y el resultado. Si la transacción se revirtió, el reintento vuelve a transmitir la foto completa con el mismo UUID. Si quedó confirmada, reutiliza el recibo central.
 
-Al descargar una evidencia nueva se leen juntos su versión, metadatos y bytes y se guardan en una sola transacción local. Si la evidencia ya está confirmada localmente, los cambios de baja o restauración transfieren solo la versión y las fechas pertinentes, porque cada UUID identifica contenido inmutable. Una copia incompleta se descarta antes de publicar la fila local. Los listados consultan metadatos y la interfaz carga el BLOB cuando se abre una foto.
+Al descargar una evidencia nueva se leen juntos su versión, metadatos y bytes y se guardan en una sola transacción local. Si la evidencia ya está confirmada localmente, los cambios de baja o restauración transfieren los metadatos, incluida la nueva versión, porque cada UUID identifica contenido inmutable. Una copia incompleta se descarta antes de publicar la fila local. Los listados consultan metadatos y la interfaz carga el BLOB cuando se abre una foto.
 
 ## Conflictos y operaciones dependientes
 
@@ -101,9 +101,9 @@ Una diferencia entre la versión base y la central deja la operación en `en_con
 
 En ambas opciones, la transacción comprueba que la operación que se está resolviendo siga siendo la misma. Las operaciones de otras filas se conservan y su elegibilidad se recalcula después. Un padre restablecido mediante una operación nueva vuelve a liberar a sus dependientes cuando se confirma. Si se adopta la baja de un padre que ya existía en PostgreSQL, se pueden enviar las inspecciones o evidencias registradas antes de conocerla, conservando su referencia histórica.
 
-**Alta rechazada por código de inventario duplicado.** Aquí existen dos UUID y la versión del equipo local es `0`. Mientras se revisa la colisión, puede diferirse la descarga del equipo central que usa el código. Para conservar el alta local, el técnico corrige el código con un identificador de inventario válido y genera un alta nueva de base `0` e identificador de operación nuevo, conservando el UUID local del equipo y sus dependientes. Si decide conservar el equipo central, el borrador local y sus dependientes sin confirmar se descartan únicamente con confirmación explícita de los registros afectados. Se eliminan primero evidencias, luego inspecciones y finalmente el equipo local, dentro de una transacción. La descarga normal puede entonces incorporar el equipo central en su propio UUID. Los registros confirmados solo se dan de baja de forma lógica.
+**Alta rechazada por código duplicado.** El mismo código puede identificar dos UUID creados offline. El detalle del conflicto muestra el registro local y el equipo central que ocupa el código. Cuando el UUID local está ausente en PostgreSQL, las operaciones y sus dependientes quedan conservados. Corregir el código de un activo o fusionar dos identidades requiere una decisión de negocio adicional. Esa corrección asistida queda pendiente. También se conservan los conflictos cuya resolución local exigiría cambiar campos o bytes inmutables.
 
-Otras restricciones se revisan según el error informado. Si un cambio local viola una restricción, necesita corregirse antes del nuevo envío. Con un borrador rechazado cuyo UUID está ausente del servidor, conservar el estado central equivale a descartar el borrador y sus dependientes sin confirmar con las mismas garantías de confirmación y orden. Una ausencia central inesperada para una fila previamente confirmada se trata como una incidencia de integridad del conjunto de datos y requiere revisar el servidor antes de continuar con ese registro.
+Las resoluciones de versión registran la preferencia, el UUID de operación, la entidad, el registro, la versión revisada y la cantidad de operaciones afectadas en `historial_sincronizacion.detalle_resolucion`. La auditoría se guarda en la transacción local de resolución.
 
 ## Transacciones ACID y consistencia eventual
 
@@ -126,6 +126,12 @@ La confirmación local y la central son dos transacciones independientes. Durant
 | Ediciones concurrentes | Dos técnicos corrigen la ubicación del mismo equipo desde la versión `6`. La primera corrección confirma la versión `7`. La otra queda en conflicto con el trabajo local intacto. Si el técnico conserva su corrección, el nuevo envío parte de la versión `7`. |
 | Baja durante una visita | El servidor registra la baja de una bomba mientras un cliente está sin conexión. La inspección capturada con el equipo todavía disponible en SQLite llega al servidor y conserva la referencia histórica a la bomba. El cliente incorpora posteriormente la baja. |
 
-## Límites de la propuesta
+## Trabajador e historial
 
-La comparación de metadatos en cada ciclo y la retención de bajas y recibos aumentan el uso de almacenamiento y el tiempo de sincronización al crecer el conjunto de datos. Los binarios incrementan el tamaño de las bases y se retransmiten completos si falla su transferencia. El protocolo presupone que las escrituras centrales pasan por la lógica de aplicación y que sus UUID, versiones y bajas se conservan. Restablecer o reemplazar una base central requeriría tratar la recuperación fuera de este protocolo. Queda por verificar con ambos motores el comportamiento concurrente, la contención de SQLite y los fallos simulados antes y después del `COMMIT`.
+El ciclo toma un bloqueo exclusivo de archivo por SQLite mediante `flock` en WSL. El bloqueo cubre ciclos y resoluciones del dispositivo y permite al CRUD seguir usando transacciones breves. El hilo utiliza `threading.Event` para interrumpir la espera y comprueba la parada entre operaciones y filas. Cada ciclo recupera intentos interrumpidos, fija el máximo orden de cola que procesará y recorre el inventario central en páginas de 128 UUID. Los cambios posteriores al límite se consideran en el ciclo siguiente.
+
+La conexión tiene un límite de cuatro segundos y las sentencias centrales tienen límites de espera de bloqueo y ejecución. Los fallos de integridad se registran como resultados terminales de la operación. Un fallo transitorio preserva la solicitud para el siguiente intento. Los ciclos offline consecutivos sin progreso se agrupan en el historial. `estado` lee el historial local y `estado --verificar` comprueba además el servidor en ese instante.
+
+## Límites actuales
+
+La comparación de metadatos en cada ciclo y la retención de bajas y recibos aumentan el uso de almacenamiento y el tiempo de sincronización al crecer el conjunto de datos. Los binarios incrementan el tamaño de las bases y se retransmiten completos si falla su transferencia. El protocolo presupone que las escrituras centrales pasan por la lógica de aplicación y que sus UUID, versiones y bajas se conservan. Restablecer o reemplazar una base central requeriría tratar la recuperación fuera de este protocolo. La regresión combina pruebas concurrentes con dos réplicas, fallos inyectados alrededor del COMMIT y una interrupción real opcional del contenedor del proyecto. La conexión TCP publicada desde Docker Desktop hacia WSL sigue pendiente de verificación.

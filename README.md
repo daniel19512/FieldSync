@@ -26,7 +26,7 @@ Diseñar e implementar una aplicación de escritorio *offline-first* que permita
 
 ## Estado de desarrollo
 
-FieldSync ya cuenta con persistencia en ambos motores y operaciones locales para técnicos, equipos, inspecciones y fotografías. Las escrituras del CRUD se guardan en SQLite junto con sus operaciones de sincronización pendientes. La interfaz gráfica y el intercambio automático con PostgreSQL corresponden a fases posteriores.
+FieldSync ya cuenta con persistencia en ambos motores y operaciones locales para técnicos, equipos, inspecciones y fotografías. Las escrituras del CRUD se guardan en SQLite junto con sus operaciones de sincronización pendientes. El trabajador de fase 5 envía y descarga cambios automáticamente mientras está en ejecución. La interfaz gráfica queda pendiente.
 
 ## Preparación en WSL Ubuntu
 
@@ -63,7 +63,7 @@ docker compose ps postgres
 
 Compose usa la imagen oficial `postgres:17.12` y publica el servicio solo en `127.0.0.1`. Si el puerto 5432 está ocupado, define un `POSTGRES_PORT` libre en `.env`. El volumen `datos_postgres` conserva la base entre reinicios del contenedor. El usuario y la contraseña de Compose se aplican al inicializar un volumen vacío. Cambiarlos en `.env` después de ese momento requiere actualizar las credenciales de la base existente.
 
-Ambos comandos de inicialización se pueden repetir. Crean las tablas faltantes y conservan los datos existentes. Los cambios de esquema sobre tablas ya creadas se deberán gestionar en una fase posterior.
+Ambos comandos de inicialización se pueden repetir. Crean las tablas faltantes y conservan los datos existentes. La inicialización local también incorpora la columna opcional de auditoría de resoluciones en bases de la fase 4.
 
 Si Docker Desktop rechaza incluso un puerto de loopback libre con `/forwards/expose`, puedes verificar PostgreSQL por un socket Unix en WSL. El archivo adicional de Compose desactiva la publicación TCP para esta ejecución y reutiliza el mismo volumen.
 
@@ -98,6 +98,43 @@ FIELDSYNC_TEST_POSTGRES=1 .venv/bin/python -m pytest -q
 ```
 
 Las pruebas locales utilizan archivos SQLite temporales. Las de PostgreSQL crean un esquema temporal con nombre único dentro de la base configurada, lo verifican y lo eliminan al terminar. El usuario de pruebas necesita permiso para crear esquemas. Las tablas centrales de desarrollo quedan fuera de esa limpieza. Las pruebas de PostgreSQL se omiten si no se activa `FIELDSYNC_TEST_POSTGRES`.
+
+## Sincronización entre dispositivos
+
+Cada dispositivo usa su propio archivo `SQLITE_PATH` y ambos usan la misma base central. Inicializa primero las tablas centrales con `.venv/bin/python -m fieldsync postgres inicializar`. El CRUD funciona con el trabajador detenido o sin conexión. Arranca un trabajador por dispositivo para intercambiar los cambios automáticamente.
+
+```bash
+export SQLITE_PATH=data/dispositivo_a.db
+.venv/bin/python -m fieldsync sync estado --verificar
+.venv/bin/python -m fieldsync sync ciclo
+.venv/bin/python -m fieldsync sync automatico --intervalo 5
+```
+
+En otra terminal, configura `SQLITE_PATH=data/dispositivo_b.db` y arranca allí el trabajador. El intervalo predeterminado es de cinco segundos y se puede configurar mediante `SYNC_INTERVALO` o `--intervalo`. Ctrl+C o SIGTERM solicitan la parada. Un ciclo manual devuelve código 0 si termina como `completado` y 1 si termina con incidencias o sin conexión.
+
+| Comando tras `.venv/bin/python -m fieldsync sync` | Uso |
+| --- | --- |
+| `estado` | Consulta local de actividad, última conectividad observada, pendientes, conflictos, confirmaciones, última sincronización exitosa y último error registrado. |
+| `estado --verificar` | Añade el resultado de una consulta actual a PostgreSQL. |
+| `pendientes` | Muestra UUID, base, estado e intentos de los envíos sin confirmar. |
+| `conflictos` | Lista las operaciones que requieren decisión. |
+| `conflicto UUID_OPERACION` | Muestra los campos locales y centrales, las versiones y las operaciones afectadas. Si falla la lectura central, devuelve el detalle local y el diagnóstico. |
+| `resolver UUID_OPERACION local --version N` | Conserva el estado local completo sobre la versión central revisada. Autoriza restaurar una fila si la copia central estaba de baja y la local está activa. |
+| `resolver UUID_OPERACION central --version N` | Adopta la copia central y descarta explícitamente los cambios pendientes del mismo registro. |
+
+Por ejemplo, si dos técnicos cambian la ubicación de una bomba desde la versión 3, el primer envío obtiene la versión 4. El segundo cliente puede examinar ambas ubicaciones con `conflicto`. Si elige la ubicación local sobre la versión 4, genera una operación nueva. PostgreSQL vuelve a comparar esa base al aplicarla. Una colisión de código entre dos equipos con UUID distintos requiere revisar la identidad de los activos y permanece visible en la cola.
+
+### Demostración reproducible y aislada
+
+Con el contenedor FieldSync accesible por el socket configurado, ejecuta desde WSL:
+
+```bash
+FIELDSYNC_TEST_POSTGRES=1 FIELDSYNC_TEST_CORTE_REAL=1 .venv/bin/python -m pytest -q -s tests/test_sincronizacion.py::test_demostracion_con_corte_real
+```
+
+La demostración crea dos SQLite temporales y un esquema PostgreSQL exclusivo. A registra y envía la visita inicial y B la descarga. La prueba detiene **solo el servicio Compose del proyecto**. A registra una inspección y una evidencia offline. Al restablecer el contenedor, ambos trabajadores sincronizan automáticamente y B compara los bytes de la foto. A y B editan la ubicación del mismo equipo, se resuelve el conflicto y se comparan las cuatro tablas completas entre las tres bases. La limpieza se limita al esquema temporal de la prueba. El volumen de desarrollo se conserva.
+
+Para ejecutar toda la regresión con ese escenario, usa las mismas dos variables y omite el selector de prueba. Con solo `FIELDSYNC_TEST_POSTGRES=1` se ejecutan las pruebas de integración que mantienen el servidor encendido. Las interrupciones antes y después del COMMIT se inyectan por separado en las pruebas de idempotencia.
 
 ## Operaciones locales y demostración
 
@@ -146,6 +183,8 @@ try:
 finally:
     motor.dispose()
 ```
+
+La carga actual incluye un PNG sintético con el CRC del bloque de imagen corregido. Las instalaciones que ya tenían la muestra anterior conservan su UUID y sus bytes.
 
 Ejecuta el ejemplo con `SQLITE_PATH=data/demostracion.db` tras cargar los datos ficticios. El equipo nuevo conserva la versión central conocida `0`. Su alta tiene base `0` y la edición siguiente queda con base nula hasta que se confirme el alta. Una edición sin cambios termina sin crear otra operación.
 

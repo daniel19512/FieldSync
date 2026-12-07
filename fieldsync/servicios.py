@@ -122,7 +122,24 @@ class ServiciosLocales:
         self._encolar(sesion, registro, "alta", 0, datos)
         return registro.id
 
-    def _editar(self, sesion, registro, tipo="actualizacion", **campos):
+    @staticmethod
+    def _revision(sesion, registro):
+        orden = sesion.scalar(select(func.max(OperacionPendiente.orden)).where(
+            OperacionPendiente.entidad == registro.__tablename__, OperacionPendiente.registro_id == registro.id,
+        ))
+        return registro.version, orden
+
+    def leer_para_edicion(self, entidad, identificador):
+        modelos = {"tecnicos": Tecnico, "equipos": Equipo, "inspecciones": Inspeccion}
+        if entidad not in modelos:
+            raise ErrorNegocio("Selecciona un técnico, equipo o inspección.")
+        with self._sesion() as sesion:
+            registro = self._activo(sesion, modelos[entidad], identificador)
+            return registro, self._revision(sesion, registro)
+
+    def _editar(self, sesion, registro, tipo="actualizacion", revision_esperada=None, **campos):
+        if revision_esperada is not None and self._revision(sesion, registro) != revision_esperada:
+            raise ErrorNegocio("El registro cambió. Revisa la versión actual antes de guardar.")
         pendientes = select(OperacionPendiente.estado).where(
             OperacionPendiente.entidad == registro.__tablename__,
             OperacionPendiente.registro_id == registro.id,
@@ -167,10 +184,11 @@ class ServiciosLocales:
             )
         return self._listar(_filtrar_bajas(consulta, Tecnico, incluir_bajas))
 
-    def actualizar_tecnico(self, identificador, nombre_completo: str) -> None:
+    def actualizar_tecnico(self, identificador, nombre_completo: str, *, revision_esperada=None) -> None:
         nombre = _texto(nombre_completo, "El nombre del técnico", 120)
         with self._sesion(escritura=True) as sesion:
-            self._editar(sesion, self._activo(sesion, Tecnico, identificador), nombre_completo=nombre)
+            self._editar(sesion, self._activo(sesion, Tecnico, identificador),
+                         revision_esperada=revision_esperada, nombre_completo=nombre)
 
     def eliminar_tecnico(self, identificador) -> None:
         self._dar_de_baja(Tecnico, identificador)
@@ -213,11 +231,12 @@ class ServiciosLocales:
             ))
         return self._listar(consulta)
 
-    def actualizar_equipo(self, identificador, nombre: str, ubicacion: str) -> None:
+    def actualizar_equipo(self, identificador, nombre: str, ubicacion: str, *, revision_esperada=None) -> None:
         nombre = _texto(nombre, "El nombre del equipo", 120)
         ubicacion = _texto(ubicacion, "La ubicación", 160)
         with self._sesion(escritura=True) as sesion:
-            self._editar(sesion, self._activo(sesion, Equipo, identificador), nombre=nombre, ubicacion=ubicacion)
+            self._editar(sesion, self._activo(sesion, Equipo, identificador),
+                         revision_esperada=revision_esperada, nombre=nombre, ubicacion=ubicacion)
 
     def eliminar_equipo(self, identificador) -> None:
         self._dar_de_baja(Equipo, identificador)
@@ -278,11 +297,13 @@ class ServiciosLocales:
             consulta = consulta.limit(limite)
         return self._listar(consulta)
 
-    def actualizar_inspeccion(self, identificador, resultado: str, observaciones: str | None = None) -> None:
+    def actualizar_inspeccion(self, identificador, resultado: str, observaciones: str | None = None,
+                             *, revision_esperada=None) -> None:
         resultado, observaciones = _resultado(resultado), _observaciones(observaciones)
         with self._sesion(escritura=True) as sesion:
             inspeccion = self._activo(sesion, Inspeccion, identificador)
-            self._editar(sesion, inspeccion, resultado=resultado, observaciones=observaciones)
+            self._editar(sesion, inspeccion, revision_esperada=revision_esperada,
+                         resultado=resultado, observaciones=observaciones)
 
     def eliminar_inspeccion(self, identificador) -> None:
         self._dar_de_baja(Inspeccion, identificador)

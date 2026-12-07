@@ -1,4 +1,5 @@
 import sqlite3
+from os import environ
 from pathlib import Path
 
 from sqlalchemy import Connection, Engine, URL, create_engine, event, inspect, text
@@ -41,9 +42,14 @@ def iniciar_transaccion_sqlite(conexion: Connection) -> None:
 
 
 def crear_motor_postgres(url: URL | None = None) -> Engine:
+    url = url_postgres() if url is None else url
+    opciones = url.query.get("options", environ.get("PGOPTIONS", ""))
+    url = url.update_query_dict({"options": f"{opciones} -c statement_timeout=15000 -c lock_timeout=5000"})
     return create_engine(
-        url_postgres() if url is None else url,
-        connect_args={"connect_timeout": 4},
+        url,
+        isolation_level="READ COMMITTED",
+        connect_args={"connect_timeout": 4, "keepalives_idle": 5, "keepalives_interval": 2,
+                      "keepalives_count": 3, "tcp_user_timeout": 10000},
         pool_pre_ping=True,
     )
 
@@ -55,8 +61,11 @@ def crear_fabrica_sesiones(motor: Engine) -> sessionmaker[Session]:
 def inicializar_sqlite(motor: Engine) -> None:
     if motor.dialect.name != "sqlite":
         raise ValueError("La inicialización local requiere un motor SQLite.")
-    with motor.begin() as conexion:
+    with motor.execution_options(sqlite_escritura=True).begin() as conexion:
         Base.metadata.create_all(conexion, tables=TABLAS_LOCALES)
+        columnas = inspect(conexion).get_columns("historial_sincronizacion")
+        if not any(c["name"] == "detalle_resolucion" for c in columnas):
+            conexion.exec_driver_sql("ALTER TABLE historial_sincronizacion ADD COLUMN detalle_resolucion TEXT")
 
 
 def inicializar_postgres(motor: Engine) -> None:

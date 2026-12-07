@@ -1,6 +1,6 @@
 # Arquitectura de FieldSync
 
-La aplicación de escritorio usará SQLite como base de trabajo local para inspecciones de equipos industriales. PostgreSQL concentrará los cambios intercambiados entre clientes. La disponibilidad se evaluará mediante una consulta a PostgreSQL. La fase 3 implementa la persistencia del [modelo relacional aprobado](modelo_relacional.md). El [protocolo de sincronización](sincronizacion.md) guiará la implementación posterior.
+La aplicación de escritorio usará SQLite como base de trabajo local para inspecciones de equipos industriales. PostgreSQL concentrará los cambios intercambiados entre clientes. La disponibilidad se evaluará mediante una consulta a PostgreSQL. La fase 3 implementa la persistencia del [modelo relacional aprobado](modelo_relacional.md). La fase 5 implementa el trabajador, el intercambio central y la gestión de conflictos del [protocolo de sincronización](sincronizacion.md).
 
 ## Componentes y responsabilidades
 

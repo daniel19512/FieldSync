@@ -6,7 +6,7 @@ from .servicios import ServiciosLocales
 
 
 PNG_SINTETICO = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a81sAAAAASUVORK5CYII="
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
 )
 
 
@@ -42,7 +42,11 @@ def cargar_demostracion(servicios: ServiciosLocales) -> None:
             tecnicos[sector], equipo, datetime(2026, 11, dia, 15, tzinfo=UTC), resultado, observaciones,
         )
         if codigo == "DEMO-BOMBA":
+            # Mantener las muestras ya registradas con su UUID y sus bytes originales.
+            anterior = uuid5(NAMESPACE_URL, f"fieldsync/demostracion/evidencia/{codigo}")
+            if servicios.consultar_evidencia(anterior, incluir_bajas=True) is not None:
+                continue
             registrar(
-                f"evidencia/{codigo}", servicios.consultar_evidencia, servicios.adjuntar_evidencia,
+                f"evidencia/{codigo}/2", servicios.consultar_evidencia, servicios.adjuntar_evidencia,
                 inspeccion, "ejemplo-sintetico.png", "image/png", b64decode(PNG_SINTETICO),
             )

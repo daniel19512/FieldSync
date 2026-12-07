@@ -229,6 +229,7 @@ class HistorialSincronizacion(Base):
     conflictos: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     descargas_diferidas: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     ultimo_error: Mapped[str | None] = mapped_column(Text)
+    detalle_resolucion: Mapped[str | None] = mapped_column(Text)
 
 
 class OperacionAplicada(Base):

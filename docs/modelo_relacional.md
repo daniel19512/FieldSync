@@ -164,6 +164,7 @@ La referencia `(entidad, registro_id)` es polimórfica. Cada valor de `entidad` 
 | `confirmadas` | Entero | No | `0` | `CHECK >= 0`. Operaciones confirmadas en SQLite durante el ciclo, incluidas las recuperadas tras perder una respuesta. |
 | `descargadas` | Entero | No | `0` | `CHECK >= 0`. Filas centrales incorporadas durante el ciclo. |
 | `conflictos` | Entero | No | `0` | `CHECK >= 0`. Operaciones que pasaron a conflicto o rechazo durante el ciclo. |
+| `detalle_resolucion` | Texto | Sí | `NULL` | Auditoría de la decisión de conflicto. La inicialización añade la columna a los historiales de fase 4 y conserva las filas previas. |
 | `descargas_diferidas` | Entero | No | `0` | `CHECK >= 0`. Filas cuya aplicación se aplazó por cambios pendientes o restricciones locales. |
 | `ultimo_error` | Texto | Sí | `NULL` | Último código y detalle breve del ciclo, con un máximo de 500 caracteres. |
 
@@ -210,6 +211,7 @@ erDiagram
         int descargadas
         int conflictos
         int descargas_diferidas
+        text detalle_resolucion
         text ultimo_error
     }
     OPERACIONES_APLICADAS {

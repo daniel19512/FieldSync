@@ -8,6 +8,11 @@ from sqlalchemy import URL
 RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
 
 
+def intervalo_sincronizacion() -> float:
+    load_dotenv(RAIZ_PROYECTO / ".env")
+    return float(environ.get("SYNC_INTERVALO", "5"))
+
+
 def ruta_sqlite() -> Path:
     load_dotenv(RAIZ_PROYECTO / ".env")
     ruta = Path(environ.get("SQLITE_PATH", "data/fieldsync.db")).expanduser()

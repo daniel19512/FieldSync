@@ -17,7 +17,11 @@ from .servicios import ErrorNegocio, ServiciosLocales
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Gestiona las bases de datos de FieldSync.")
+    if sys.argv[1:2] == ["sync"]:
+        from .cli_sync import ejecutar
+        return ejecutar(sys.argv[2:])
+    parser = argparse.ArgumentParser(description="Gestiona las bases de datos de FieldSync.",
+                                     epilog="Comandos de sincronización: python -m fieldsync sync --help")
     parser.add_argument("motor", choices=("sqlite", "postgres"))
     parser.add_argument("accion", choices=("inicializar", "verificar", "tablas", "demostracion", "estadisticas"))
     args = parser.parse_args()

@@ -259,6 +259,11 @@ class MotorSincronizacion:
             return {"conexion": "offline" if estado == "sin_conexion" else "error", "error": motivo}
         return {"conexion": "online", "error": None}
 
+    def historial(self):
+        consulta = select(Historial).order_by(Historial.id.desc())
+        with self.lecturas() as sesion:
+            return list(sesion.scalars(consulta))
+
     def estado(self):
         try:
             with self._exclusivo():
@@ -279,6 +284,7 @@ class MotorSincronizacion:
                     conexion = "online"
             return dict(
                 ultima_conectividad=conexion, en_curso=ocupado,
+                resultado_ultimo_ciclo=ultimo.estado if ultimo else None,
                 pendientes=s.scalar(select(func.count(Cola.orden))),
                 conflictos=s.scalar(select(func.count(Cola.orden)).where(Cola.estado == "en_conflicto")),
                 confirmadas=s.scalar(select(func.coalesce(func.sum(Historial.confirmadas), 0))),

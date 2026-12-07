@@ -26,7 +26,7 @@ Diseñar e implementar una aplicación de escritorio *offline-first* que permita
 
 ## Estado de desarrollo
 
-FieldSync ya cuenta con persistencia en ambos motores y operaciones locales para técnicos, equipos, inspecciones y fotografías. Las escrituras del CRUD se guardan en SQLite junto con sus operaciones de sincronización pendientes. El trabajador de fase 5 envía y descarga cambios automáticamente mientras está en ejecución. La interfaz gráfica queda pendiente.
+FieldSync cuenta con una interfaz de escritorio para consultar estadísticas locales y gestionar técnicos, equipos, inspecciones y fotografías. Las escrituras se guardan en SQLite junto con sus operaciones de sincronización pendientes. Al abrir la interfaz, el trabajador envía y descarga cambios en segundo plano. Las pantallas de sincronización, conflictos e historial muestran los resultados registrados en SQLite.
 
 ## Preparación en WSL Ubuntu
 
@@ -40,6 +40,59 @@ fi
 ```
 
 Para usar PostgreSQL, define en `.env` una contraseña local en `POSTGRES_PASSWORD` antes de iniciar el servicio. Este archivo está excluido de Git. La plantilla incluye el usuario y la base de desarrollo `fieldsync`. Las variables del entorno del proceso tienen prioridad sobre las del archivo.
+
+### Interfaz gráfica
+
+Desde una sesión de WSL con WSLg disponible, comprueba Tkinter y abre FieldSync.
+
+```bash
+.venv/bin/python -m tkinter
+.venv/bin/python -m fieldsync gui
+```
+
+Cierra la ventana de prueba de Tkinter antes de abrir FieldSync. `requirements.txt` fija las versiones de CustomTkinter para los controles y Pillow para validar y previsualizar fotos. CustomTkinter copia sus fuentes a `~/.fonts` al importar. Si la terminal reporta un problema de permisos o acceso a `DISPLAY`, abre el programa desde una terminal WSL normal con acceso a WSLg.
+
+La ventana identifica el archivo SQLite activo y muestra la última conectividad observada con PostgreSQL, el número de pendientes y el estado del ciclo. **Resumen** consulta estadísticas de SQLite. **Técnicos**, **Equipos** e **Inspecciones** permiten registrar, buscar, editar y dar de baja registros. **Evidencias** permite adjuntar, sustituir y abrir fotos JPEG o PNG de hasta 5 MB. **Sincronización** muestra la cola y permite solicitar un ciclo manual. **Conflictos** compara las copias y **Historial** permite consultar los ciclos y las resoluciones registradas.
+
+### Demostración gráfica con dos instancias
+
+Usa el socket Unix ya configurado y crea un esquema de demostración en PostgreSQL. Así la práctica usa dos archivos SQLite nuevos y sus cambios llegan al mismo esquema central aislado. Ejecuta el bloque desde la raíz del proyecto, en la terminal que usarás para iniciar ambas instancias.
+
+```bash
+directorio_demo=$(mktemp -d /tmp/fieldsync-demo.XXXXXX)
+export FIELDSYNC_ESQUEMA="fieldsync_demo_$(.venv/bin/python -c 'from uuid import uuid4; print(uuid4().hex)')"
+export PGOPTIONS="-c search_path=$FIELDSYNC_ESQUEMA"
+.venv/bin/python - <<'PY'
+from os import environ
+from sqlalchemy.schema import CreateSchema
+from fieldsync.persistencia import crear_motor_postgres, inicializar_postgres
+
+motor = crear_motor_postgres()
+try:
+    with motor.begin() as conexion:
+        conexion.execute(CreateSchema(environ["FIELDSYNC_ESQUEMA"]))
+    inicializar_postgres(motor)
+finally:
+    motor.dispose()
+PY
+SQLITE_PATH="$directorio_demo/brigada_a.db" .venv/bin/python -m fieldsync sqlite demostracion
+```
+
+Para mostrar el inicio sin conexión, detén el servicio `postgres` de FieldSync antes de abrir las ventanas. El proyecto conserva el volumen del contenedor.
+
+```bash
+docker compose stop postgres
+SQLITE_PATH="$directorio_demo/brigada_a.db" .venv/bin/python -m fieldsync gui &
+SQLITE_PATH="$directorio_demo/brigada_b.db" .venv/bin/python -m fieldsync gui &
+```
+
+1. Espera el indicador **PostgreSQL sin conexión**. En la brigada A, consulta los datos de demostración, registra una inspección, adjunta una foto y revisa la cola en **Sincronización**. Puedes cerrar y volver a abrir A con la misma ruta para comprobar que la foto y los pendientes se conservan.
+2. Ejecuta `docker compose start postgres`. Espera a que el indicador cambie a **PostgreSQL disponible** y la cola de A se vacíe. En B, abre la inspección y su foto. Comprueba los ciclos en **Historial**.
+3. Para demostrar un conflicto, detén el servicio, edita la ubicación del mismo equipo de forma distinta en A y B y cierra B. Arranca el servicio, espera la confirmación de A y vuelve a abrir B con su misma ruta. En **Conflictos**, selecciona la operación y pulsa **Comparar copias**. **Conservar copia local** reenvía la edición de B sobre la versión central revisada. **Adoptar copia central** pide confirmar el descarte de las operaciones pendientes de ese registro. Verifica la convergencia en ambas ventanas y consulta **Historial → Resoluciones**.
+
+Una colisión de código de inventario entre dos UUID distintos queda pendiente de decisión. La publicación TCP de Docker hacia WSL sigue pendiente de verificación. Para volver al esquema habitual desde esta terminal, ejecuta `unset PGOPTIONS FIELDSYNC_ESQUEMA` después de cerrar las instancias de demostración.
+
+Las [capturas de la fase 6](capturas/fase6/) muestran el resumen, una búsqueda de inspecciones sin conexión, una foto recuperada desde SQLite y la comparación de un conflicto, con datos sintéticos.
 
 ### SQLite local
 

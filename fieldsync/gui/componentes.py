@@ -65,10 +65,13 @@ def fecha_filtro(valor, *, hasta=False):
         raise ErrorNegocio("Escribe las fechas de filtro en formato AAAA-MM-DD.") from None
 
 
-def imagen_reducida(contenido):
+def imagen_reducida(contenido, *, verificar=False):
     if not contenido:
         raise ErrorNegocio("La fotografía ya no está disponible.")
     try:
+        if verificar:
+            with Image.open(BytesIO(contenido), formats=("JPEG", "PNG")) as archivo:
+                archivo.verify()
         with Image.open(BytesIO(contenido), formats=("JPEG", "PNG")) as original:
             original.draft("RGB", (1100, 800))
             imagen = ImageOps.exif_transpose(original)
@@ -86,7 +89,7 @@ def leer_foto(ruta):
         raise ErrorNegocio("No se pudo leer el archivo seleccionado.") from None
     if len(contenido) > MAX_BYTES_FOTO:
         raise ErrorNegocio("La fotografía supera el límite de 5 MB.")
-    _, mime = imagen_reducida(contenido)
+    _, mime = imagen_reducida(contenido, verificar=True)
     return Path(ruta).name, mime, contenido
 
 
@@ -159,7 +162,6 @@ class Formulario(ctk.CTkToplevel):
         self.transient(app)
         self.grid_columnconfigure(0, weight=1)
         self.minsize(460, 300)
-        self.grab_set()
         self.entradas = {}
         ctk.CTkLabel(self, text=titulo, font=ctk.CTkFont(size=23, weight="bold")).grid(
             row=0, column=0, sticky="w", padx=24, pady=(18, 8))
@@ -183,6 +185,15 @@ class Formulario(ctk.CTkToplevel):
         boton(acciones, "Cancelar", self.destroy, secundario=True).pack(side="left", padx=6)
         boton(acciones, "Guardar", self.guardar).pack(side="left")
         self.enviar = guardar
+        if self.winfo_viewable():
+            self.grab_set()
+        else:
+            self.bind("<Visibility>", self._activar_modalidad)
+
+    def _activar_modalidad(self, evento):
+        if evento.widget is self and self.winfo_viewable():
+            self.grab_set()
+            self.unbind("<Visibility>")
 
     def guardar(self):
         datos = {k: w.get("1.0", "end-1c") if isinstance(w, ctk.CTkTextbox) else w.get()

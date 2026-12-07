@@ -1,11 +1,55 @@
 from datetime import date, timedelta
+from struct import unpack_from
+from tkinter import BooleanVar, TclError
 
+import customtkinter as ctk
 import pytest
 from PIL import Image
 
-from fieldsync.gui.componentes import fecha_filtro, imagen_reducida, leer_foto
+from fieldsync.gui.componentes import Formulario, fecha_filtro, imagen_reducida, leer_foto
 from fieldsync.servicios import ErrorNegocio, MAX_BYTES_FOTO
 from fieldsync.sincronizacion import MotorSincronizacion
+
+
+def test_formulario_captura_la_entrada_al_hacerse_visible_y_la_devuelve_al_cancelar(monkeypatch):
+    try:
+        app = ctk.CTk()
+    except TclError as error:
+        if "display" in str(error):
+            pytest.skip("La prueba necesita una pantalla Tk accesible.")
+        raise
+
+    try:
+        app.update()
+        activado = BooleanVar(master=app, value=False)
+        grab_set = Formulario.grab_set
+
+        def capturar(formulario):
+            assert formulario.winfo_viewable()
+            assert formulario.entradas["nombre"].get() == "Ana Torres"
+            grab_set(formulario)
+            activado.set(True)
+
+        monkeypatch.setattr(Formulario, "grab_set", capturar)
+        guardados = []
+        formulario = Formulario(app, "Registrar técnico", [("nombre", "Nombre completo", "Ana Torres", None)],
+                                guardados.append)
+        if not activado.get():
+            espera = app.after(2000, lambda: activado.set(False))
+            app.wait_variable(activado)
+            app.after_cancel(espera)
+
+        assert activado.get()
+        assert app.grab_current() is formulario
+        cancelar = next(control for marco in formulario.winfo_children() for control in marco.winfo_children()
+                        if isinstance(control, ctk.CTkButton) and control.cget("text") == "Cancelar")
+        cancelar.invoke()
+
+        assert not formulario.winfo_exists()
+        assert app.grab_current() is None
+        assert guardados == []
+    finally:
+        app.destroy()
 
 
 def test_filtro_selecciona_todo_el_dia_final_en_hora_local():
@@ -47,6 +91,20 @@ def test_foto_rechaza_el_archivo_excedido_y_el_contenido_invalido(tmp_path):
         leer_foto(ruta)
 
     ruta.write_bytes(b"\x89PNG\r\n\x1a\n")
+    with pytest.raises(ErrorNegocio, match="dañada"):
+        leer_foto(ruta)
+
+
+def test_adjunto_png_rechaza_un_crc_invalido_aunque_pueda_mostrar_los_pixeles(tmp_path):
+    ruta = tmp_path / "crc.png"
+    Image.new("RGB", (32, 32)).save(ruta)
+    contenido = bytearray(ruta.read_bytes())
+    inicio = contenido.index(b"IDAT")
+    longitud, = unpack_from(">I", contenido, inicio - 4)
+    contenido[inicio + 4 + longitud] ^= 0xFF
+    ruta.write_bytes(contenido)
+
+    assert imagen_reducida(contenido)[0].size == (32, 32)
     with pytest.raises(ErrorNegocio, match="dañada"):
         leer_foto(ruta)
 

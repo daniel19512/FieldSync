@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-from sqlalchemy import Engine, URL, create_engine, event, inspect, text
+from sqlalchemy import Connection, Engine, URL, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from .configuracion import ruta_sqlite, url_postgres
@@ -13,26 +13,31 @@ def crear_motor_sqlite(ruta: Path | None = None) -> Engine:
     ruta.parent.mkdir(parents=True, exist_ok=True)
     motor = create_engine(
         URL.create("sqlite+pysqlite", database=str(ruta)),
-        connect_args={"autocommit": False},
+        connect_args={
+            "autocommit": sqlite3.LEGACY_TRANSACTION_CONTROL,
+            "isolation_level": None,
+        },
     )
     event.listen(motor, "connect", configurar_conexion_sqlite)
+    event.listen(motor, "begin", iniciar_transaccion_sqlite)
     return motor
 
 
 def configurar_conexion_sqlite(conexion: sqlite3.Connection, _) -> None:
-    # SQLite solo cambia foreign_keys y journal_mode fuera de una transacción.
-    autocommit = conexion.autocommit
-    conexion.autocommit = True
+    conexion.create_function("casefold", 1, str.casefold, deterministic=True)
+    cursor = conexion.cursor()
     try:
-        cursor = conexion.cursor()
-        try:
-            cursor.execute("PRAGMA busy_timeout = 5000")
-            cursor.execute("PRAGMA foreign_keys = ON")
-            cursor.execute("PRAGMA journal_mode = WAL")
-        finally:
-            cursor.close()
+        cursor.execute("PRAGMA busy_timeout = 5000")
+        cursor.execute("PRAGMA foreign_keys = ON")
+        cursor.execute("PRAGMA journal_mode = WAL")
     finally:
-        conexion.autocommit = autocommit
+        cursor.close()
+
+
+def iniciar_transaccion_sqlite(conexion: Connection) -> None:
+    # Reservar la escritura antes de consultar padres, versiones o la cola.
+    escritura = conexion.get_execution_options().get("sqlite_escritura")
+    conexion.exec_driver_sql("BEGIN IMMEDIATE" if escritura else "BEGIN")
 
 
 def crear_motor_postgres(url: URL | None = None) -> Engine:

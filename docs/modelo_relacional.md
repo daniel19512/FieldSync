@@ -43,7 +43,7 @@ La fila identifica al autor de una inspección. Personas distintas pueden tener 
 
 | Campo | Tipo | Nulo | Predeterminado | Restricción y significado |
 | --- | --- | --- | --- | --- |
-| `codigo_inventario` | Texto | No | — | `UNIQUE` y `CHECK` de 1–40 caracteres. La aplicación normaliza a mayúsculas y valida letras ASCII, dígitos y guiones. Se conserva después de confirmar el alta y queda reservado incluso tras una baja. |
+| `codigo_inventario` | Texto | No | — | `UNIQUE` y `CHECK` de 1–40 caracteres. La aplicación normaliza a mayúsculas y valida letras ASCII, dígitos y guiones. Las ediciones ordinarias conservan el código y este queda reservado incluso tras una baja. La corrección de un alta rechazada se trata en la resolución de conflictos. |
 | `nombre` | Texto | No | — | `CHECK` de 1–120 caracteres. Nombre operativo del equipo. |
 | `ubicacion` | Texto | No | — | `CHECK` de 1–160 caracteres. Sitio, área o referencia física que el técnico usa para localizarlo. |
 

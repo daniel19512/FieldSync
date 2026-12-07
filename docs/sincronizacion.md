@@ -1,6 +1,6 @@
 # Protocolo de sincronización de FieldSync
 
-Este protocolo está aprobado para una fase posterior. Durante una inspección industrial, SQLite será la base de trabajo del técnico y conservará los cambios entre reinicios. PostgreSQL reunirá el estado confirmado que intercambien los clientes. La interfaz empleará sus propias sesiones de SQLAlchemy sobre SQLite y un único hilo de fondo por cliente empleará sesiones separadas para gestionar el intercambio directo con PostgreSQL mediante Psycopg.
+La fase 4 implementa el registro transaccional de cambios en SQLite. La aplicación central de las operaciones, la descarga y la resolución de conflictos quedan para la fase de sincronización. La interfaz empleará sus propias sesiones de SQLAlchemy sobre SQLite y un único hilo de fondo por cliente empleará sesiones separadas para gestionar el intercambio directo con PostgreSQL mediante Psycopg.
 
 ## Decisiones de diseño
 
@@ -32,7 +32,7 @@ flowchart TD
 
 ## Cambios locales, estados y versiones
 
-Una escritura del usuario lee y valida el registro y sus referencias en SQLite. En la misma transacción guarda el estado visible y agrega una operación a `cola_sincronizacion`. Un fallo antes del cierre revierte ambos cambios. El UUID de la operación se conserva en todos sus intentos.
+Una escritura del usuario lee y valida el registro y sus referencias en SQLite. En la misma transacción guarda el estado visible y agrega una operación a `cola_sincronizacion`. Un fallo antes del cierre revierte ambos cambios. El UUID de la operación se conserva en todos sus intentos. El CRUD local usa `BEGIN IMMEDIATE` antes de consultar las referencias y la cola. Las instantáneas guardan UUID como texto y fechas en UTC. El orden local se registra en `orden` y las fechas de negocio necesarias viajan en `datos`.
 
 | Estado persistido | Uso y transición |
 | --- | --- |

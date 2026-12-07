@@ -1,8 +1,10 @@
 import argparse
+import json
 import sys
 
 from sqlalchemy.exc import OperationalError
 
+from .demostracion import cargar_demostracion
 from .persistencia import (
     crear_motor_postgres,
     crear_motor_sqlite,
@@ -11,15 +13,18 @@ from .persistencia import (
     listar_tablas,
     verificar_conexion,
 )
+from .servicios import ErrorNegocio, ServiciosLocales
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Gestiona las bases de datos de FieldSync.")
     parser.add_argument("motor", choices=("sqlite", "postgres"))
-    parser.add_argument("accion", choices=("inicializar", "verificar", "tablas"))
+    parser.add_argument("accion", choices=("inicializar", "verificar", "tablas", "demostracion", "estadisticas"))
     args = parser.parse_args()
     local = args.motor == "sqlite"
     nombre = "SQLite" if local else "PostgreSQL"
+    if not local and args.accion in ("demostracion", "estadisticas"):
+        parser.error("Esta operación está disponible únicamente en SQLite.")
 
     try:
         motor = crear_motor_sqlite() if local else crear_motor_postgres()
@@ -31,10 +36,19 @@ def main() -> int:
             elif args.accion == "verificar":
                 verificar_conexion(motor)
                 print(f"Conexión con {nombre} verificada.")
-            else:
+            elif args.accion == "tablas":
                 print("\n".join(listar_tablas(motor)))
+            elif args.accion == "demostracion":
+                inicializar_sqlite(motor)
+                cargar_demostracion(ServiciosLocales(motor))
+                print("Datos ficticios de demostración preparados.")
+            else:
+                print(json.dumps(ServiciosLocales(motor).estadisticas(), ensure_ascii=False, indent=2))
         finally:
             motor.dispose()
+    except ErrorNegocio as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except ValueError as error:
         print(f"Configuración inválida de {nombre}. {error}", file=sys.stderr)
         return 1

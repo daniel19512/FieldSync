@@ -26,7 +26,7 @@ Diseñar e implementar una aplicación de escritorio *offline-first* que permita
 
 ## Estado de desarrollo
 
-La fase 3 incorpora la configuración de SQLite y PostgreSQL, los modelos SQLAlchemy y los comandos de inicialización y verificación. El CRUD de negocio, la interfaz gráfica y el motor de sincronización corresponden a fases posteriores.
+FieldSync ya cuenta con persistencia en ambos motores y operaciones locales para técnicos, equipos, inspecciones y fotografías. Las escrituras del CRUD se guardan en SQLite junto con sus operaciones de sincronización pendientes. La interfaz gráfica y el intercambio automático con PostgreSQL corresponden a fases posteriores.
 
 ## Preparación en WSL Ubuntu
 
@@ -85,6 +85,8 @@ export POSTGRES_HOST="$directorio_pg/socket" POSTGRES_PORT=5432
 
 Para reutilizar el socket en otras terminales, puedes guardar la ruta del socket en `POSTGRES_HOST`, el puerto interno 5432 en `POSTGRES_PORT` y la lista `docker-compose.yml:/ruta/al/compose.yml` en `COMPOSE_FILE`, todo en `.env`. Si el directorio temporal se elimina, vuelve a generarlo con el bloque anterior. Para regresar a la publicación TCP, elimina `COMPOSE_FILE` de `.env` y configura `POSTGRES_HOST=127.0.0.1` con un puerto local libre.
 
+Durante la fase 4, PostgreSQL 16 de WSL ocupaba `127.0.0.1:5432`. Se probó `127.0.0.1:55432` libre con el Compose base, pero Docker Desktop devolvió `/forwards/expose returned unexpected status: 500` y SQLAlchemy no pudo conectar por TCP desde WSL. El contenedor de FieldSync se restauró con el socket local y el mismo volumen. El servicio PostgreSQL 16 no se detuvo.
+
 ### Pruebas
 
 ```bash
@@ -97,6 +99,58 @@ FIELDSYNC_TEST_POSTGRES=1 .venv/bin/python -m pytest -q
 
 Las pruebas locales utilizan archivos SQLite temporales. Las de PostgreSQL crean un esquema temporal con nombre único dentro de la base configurada, lo verifican y lo eliminan al terminar. El usuario de pruebas necesita permiso para crear esquemas. Las tablas centrales de desarrollo quedan fuera de esa limpieza. Las pruebas de PostgreSQL se omiten si no se activa `FIELDSYNC_TEST_POSTGRES`.
 
+## Operaciones locales y demostración
+
+Para cargar datos ficticios en una base separada, ejecuta los siguientes comandos. La primera carga crea dos técnicos, tres equipos, tres inspecciones y una imagen sintética. Si repites la carga, los UUID deterministas identifican los registros existentes y evitan nuevas operaciones en la cola.
+
+```bash
+SQLITE_PATH=data/demostracion.db .venv/bin/python -m fieldsync sqlite demostracion
+SQLITE_PATH=data/demostracion.db .venv/bin/python -m fieldsync sqlite estadisticas
+```
+
+`ServiciosLocales` recibe un motor creado con `crear_motor_sqlite()`. Las altas devuelven un UUID y las consultas por UUID devuelven el registro o `None` si está ausente en la vista solicitada. Las validaciones devuelven excepciones `ErrorNegocio` con mensajes que se pueden mostrar al usuario.
+
+| Entidad | Operaciones disponibles |
+| --- | --- |
+| Técnicos | `crear_tecnico`, `consultar_tecnico`, `listar_tecnicos` (búsqueda por nombre), `actualizar_tecnico` y `eliminar_tecnico`. |
+| Equipos | `crear_equipo`, `consultar_equipo`, `listar_equipos` (búsqueda por código, nombre o ubicación y filtro por estado), `actualizar_equipo` y `eliminar_equipo`. |
+| Inspecciones | `registrar_inspeccion`, `consultar_inspeccion`, `listar_inspecciones` (por técnico, equipo, fechas o resultado), `actualizar_inspeccion` y `eliminar_inspeccion`. El filtro temporal incluye `desde` y excluye `hasta`. |
+| Evidencias | `adjuntar_evidencia`, `consultar_evidencia`, `listar_evidencias`, `recuperar_fotografia`, `sustituir_evidencia` y `eliminar_evidencia`. |
+
+El estado del equipo se deriva de `eliminado_en` y admite los filtros `activo`, `de_baja` y `todos`. La condición observada durante una visita se guarda en `resultado` de la inspección. El modelo de técnicos dispone de nombre completo. Una búsqueda por correo requiere aprobar primero ese atributo.
+
+Este ejemplo actualiza la ubicación de un equipo de demostración y muestra sus operaciones. La edición y el alta en cola se confirman dentro de la misma transacción SQLite. Las consultas posteriores solo leen datos.
+
+```python
+from sqlalchemy import select
+
+from fieldsync.modelos import OperacionPendiente
+from fieldsync.persistencia import crear_fabrica_sesiones, crear_motor_sqlite
+from fieldsync.servicios import ServiciosLocales
+
+motor = crear_motor_sqlite()
+try:
+    servicios = ServiciosLocales(motor)
+    equipo = servicios.listar_equipos(busqueda="DEMO-BOMBA")[0]
+    servicios.actualizar_equipo(equipo.id, equipo.nombre, "Estación rural norte, sector B")
+    for visita in servicios.listar_inspecciones(equipo_id=equipo.id, incluir_bajas=True):
+        print(visita.inspeccionada_en, visita.resultado, visita.tecnico.nombre_completo)
+    with crear_fabrica_sesiones(motor)() as sesion:
+        consulta = (
+            select(OperacionPendiente)
+            .where(OperacionPendiente.registro_id == equipo.id)
+            .order_by(OperacionPendiente.orden)
+        )
+        for operacion in sesion.scalars(consulta):
+            print(operacion.tipo, operacion.version_base, operacion.datos)
+finally:
+    motor.dispose()
+```
+
+Ejecuta el ejemplo con `SQLITE_PATH=data/demostracion.db` tras cargar los datos ficticios. El equipo nuevo conserva la versión central conocida `0`. Su alta tiene base `0` y la edición siguiente queda con base nula hasta que se confirme el alta. Una edición sin cambios termina sin crear otra operación.
+
+Las vistas habituales ocultan los registros dados de baja. Para auditoría, `incluir_bajas=True` permite recuperar inspecciones y evidencias históricas. El listado de inspecciones incluye los datos del técnico y del equipo mediante `JOIN`, incluso si esos padres fueron dados de baja. Usa `limite` para consultar las visitas recientes. Las estadísticas cuentan técnicos y equipos activos, equipos por estado, inspecciones por resultado y operaciones sin confirmar. Los totales de inspecciones y de evidencias almacenadas incluyen bajas para reflejar el historial y los bytes que SQLite conserva.
+
 ## Decisiones para la sustentación
 
 - **Base incrustada y base en servidor.** SQLite se ejecuta dentro del proceso y persiste en un archivo local. PostgreSQL se ejecuta como servicio independiente y recibe conexiones de los clientes. El motor central abre su primera conexión cuando se usa.
@@ -104,6 +158,8 @@ Las pruebas locales utilizan archivos SQLite temporales. Las de PostgreSQL crean
 - **UUID e integridad referencial.** Los clientes pueden generar UUID durante una visita sin conexión. Las claves foráneas impiden almacenar una inspección sin técnico y equipo, o una evidencia sin inspección. Cada conexión SQLite activa las claves foráneas, WAL y una espera de escritura de 5 segundos.
 - **Fotografías.** `LargeBinary` se traduce a BLOB en SQLite y a BYTEA en PostgreSQL. Ambas bases verifican el tamaño de hasta 5 000 000 bytes y la coincidencia con el tamaño declarado. El ORM valida la firma inicial JPEG o PNG para el MIME declarado. El binario se carga al acceder a la foto.
 - **Sesiones y transacciones.** Cada hilo crea sus propias sesiones a partir de la fábrica del motor que necesita. `with sesiones.begin() as sesion:` confirma la unidad de trabajo al salir correctamente y la revierte ante una excepción. Las fechas se convierten a UTC al guardarlas.
+- **CRUD, DML y ACID.** Las altas ejecutan `INSERT`, las ediciones y bajas lógicas ejecutan `UPDATE`, y las consultas usan `SELECT`. Una transacción confirma la escritura de negocio y el `INSERT` en la cola juntos. Las claves foráneas, la unicidad y los controles de contenido mantienen la consistencia. `BEGIN IMMEDIATE` reserva la escritura local antes de leer las referencias y la cola, y SQLite persiste los cambios confirmados al cerrar y reabrir la base.
+- **Consultas y multimedia.** `COUNT`, `SUM` y `GROUP BY` calculan las estadísticas en SQLite. Las consultas de metadatos dejan el BLOB sin cargar. Una sustitución crea una evidencia con UUID nuevo y da de baja la anterior en la misma transacción, con una operación de cola por cada fila modificada.
 - **Volumen Docker.** El contenedor ejecuta PostgreSQL y el volumen conserva los archivos de la base cuando el contenedor se detiene o se recrea.
 
 ## Documentación

@@ -81,8 +81,3 @@ El primer comando ejecuta la selección local. El segundo requiere WSLg, Docker 
 
 El Pull recorre las versiones centrales en cada ciclo y las fotos incrementan el espacio y la transferencia. La colisión de códigos entre UUID distintos requiere revisión. La publicación TCP se limita a loopback en la instalación de referencia. Consulta la guía para los resultados del corte local y los límites de conectividad. [Límites de la entrega](docs/validacion_final.md#reproducibilidad-seguridad-y-alcance)
 
-## Documentación
-
-- [Requisitos y alcance](docs/requisitos.md), [arquitectura](docs/arquitectura.md), [modelo relacional](docs/modelo_relacional.md) y [sincronización](docs/sincronizacion.md).
-- [Guía del código fuente](docs/guia_codigo_fuente.md), [demostración](docs/demostracion.md), [preguntas técnicas](docs/preguntas_sustentacion.md) y [guion de sustentación](docs/guion_sustentacion.md).
-- [Revisión funcional](docs/revision_funcional.md), [validación final](docs/validacion_final.md), [plan de trabajo](docs/plan_trabajo.md) y [lista de entrega](docs/checklist_entrega.md).
